@@ -72,7 +72,7 @@ describe("findDuplicateWord", () => {
     expect(hit?.id).toBe("custom-1");
   });
 
-  it("flags a built-in deck card for the pair", () => {
+  it("does not treat a built-in deck card as a duplicate", () => {
     const hit = findDuplicateWord({
       lang: "pl",
       citation: "dom",
@@ -81,7 +81,7 @@ describe("findDuplicateWord", () => {
       customWords: [],
       deck,
     });
-    expect(hit).toMatchObject({ kind: "deck", id: "pl-103", display: "dom" });
+    expect(hit).toBeNull();
   });
 
   it("ignores a different part of speech", () => {
@@ -109,6 +109,21 @@ describe("findDuplicateWord", () => {
       deck: [],
     });
     expect(hit?.kind).toBe("custom");
+  });
+
+  it("allows a draft that only exists in the built-in deck", () => {
+    const hit = findDraftDuplicate({
+      forms: {
+        pl: { text: "dom", accepted: [{ text: "dom" }] },
+        en: { text: "house", accepted: [{ text: "house" }] },
+      },
+      pos: "noun",
+      pair: ["en", "pl"],
+      source: "pl",
+      customWords: [],
+      deck,
+    });
+    expect(hit).toBeNull();
   });
 });
 

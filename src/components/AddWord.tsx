@@ -237,11 +237,7 @@ export function AddWord({
       return;
     }
     if (duplicate) {
-      setError(
-        duplicate.kind === "custom"
-          ? `“${duplicate.display}” is already in your words`
-          : `“${duplicate.display}” is already in the built-in deck`,
-      );
+      setError(`“${duplicate.display}” is already in your words`);
       return;
     }
     const nextForms: CustomWord["forms"] = {};
@@ -317,11 +313,7 @@ export function AddWord({
     );
   }
 
-  const duplicateMessage = duplicate
-    ? duplicate.kind === "custom"
-      ? `“${duplicate.display}” is already in your words`
-      : `“${duplicate.display}” is already in the built-in deck`
-    : null;
+  const duplicateMessage = duplicate ? `“${duplicate.display}” is already in your words` : null;
 
   return (
     <div className="stack">
@@ -420,7 +412,7 @@ export function AddWord({
                   style={{ marginTop: 8 }}
                   onClick={() => onOpenExisting(duplicate!)}
                 >
-                  {duplicate?.kind === "custom" ? "Quiz this word" : "Study this card"}
+                  Quiz this word
                 </button>
               ) : null}
             </div>
@@ -552,8 +544,6 @@ export function lemmaReviewLabel(choice: LemmaChoice): string {
 }
 
 export function duplicateBannerText(hit: DuplicateHit): string {
-  const label = hit.display || formCitation(hit.word?.forms[hit.lang] ?? hit.entry?.forms[hit.lang]);
-  return hit.kind === "custom"
-    ? `“${label}” is already in your words`
-    : `“${label}” is already in the built-in deck`;
+  const label = hit.display || formCitation(hit.word?.forms[hit.lang]);
+  return `“${label}” is already in your words`;
 }

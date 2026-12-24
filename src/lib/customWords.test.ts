@@ -8,6 +8,7 @@ import {
   prepareWords,
   readWordStore,
   toEntry,
+  softRepeatsBundled,
   withCustomEntries,
   WORD_STORAGE_KEY,
   type CustomWord,
@@ -114,6 +115,54 @@ describe("storage and deck merge", () => {
     expect(withCustomEntries([bundled], [custom])).toEqual([bundled]);
     const edited = toEntry(word("custom-2", "2024-01-01T00:00:00.000Z", "tomcat"));
     expect(withCustomEntries([bundled], [edited]).map((item) => item.id)).toEqual(["pl-9", "custom-2"]);
+  });
+
+  it("hides a soft-overlapping personal copy from All while My words keeps its own id", () => {
+    const bundled: Entry = {
+      id: "pl-103",
+      pos: "noun",
+      ranks: { pl: 103 },
+      forms: {
+        pl: { text: "iść", accepted: [{ text: "iść" }] },
+        en: { text: "go", accepted: [{ text: "go" }] },
+      },
+    };
+    const personal: CustomWord = {
+      id: "custom-go",
+      pos: "noun",
+      pair: ["en", "pl"],
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+      forms: {
+        pl: { text: "isc", accepted: [{ text: "isc" }] },
+        en: { text: "Go", accepted: [{ text: "Go" }] },
+      },
+    };
+    expect(softRepeatsBundled(toEntry(personal), bundled)).toBe(true);
+    expect(withCustomEntries([bundled], [toEntry(personal)]).map((item) => item.id)).toEqual(["pl-103"]);
+    expect(customWordsForPair([personal], "en", "pl").map((item) => item.id)).toEqual(["custom-go"]);
+  });
+
+  it("keeps a soft-overlapping custom card when POS differs and answers are not identical", () => {
+    const bundled: Entry = {
+      id: "pl-103",
+      pos: "noun",
+      ranks: { pl: 103 },
+      forms: {
+        pl: { text: "dom", accepted: [{ text: "dom" }] },
+        en: { text: "house", accepted: [{ text: "house" }] },
+      },
+    };
+    const verbCopy = toEntry({
+      ...word("custom-verb", "2024-01-01T00:00:00.000Z", "house"),
+      pos: "verb",
+      forms: {
+        pl: { text: "Dom", accepted: [{ text: "Dom" }] },
+        en: { text: "house", accepted: [{ text: "house" }, { text: "home" }] },
+      },
+    });
+    expect(softRepeatsBundled(verbCopy, bundled)).toBe(false);
+    expect(withCustomEntries([bundled], [verbCopy]).map((item) => item.id)).toEqual(["pl-103", "custom-verb"]);
   });
 
   it("keeps hiding a saved en/pl/de card when the bundled card gained more languages", () => {
