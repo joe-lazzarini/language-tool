@@ -1,6 +1,6 @@
 import { canonicalPair, LANG_CODES, sameLanguagePair, type LangPair } from "./languages";
 import { cloneForm } from "./forms";
-import { duplicateContentKey } from "./lemma";
+import { duplicateContentKey, formCitation, normalizePos, sameCitation } from "./lemma";
 import { normalizeAnswer } from "./match";
 import type { AcceptedAnswer, CustomWord, Entry, Form, LangCode } from "../types";
 
@@ -208,13 +208,37 @@ export function repeatsBundled(
   return codes.every((code) => answerKey(bundled.forms[code]) === answerKey(custom.forms[code]));
 }
 
+/**
+ * Soft overlap with a bundled card: same POS and folded citations for every
+ * language the custom card filled. Lets a personal copy of a base-deck word
+ * stay in My words without appearing twice in All / sentence sessions.
+ */
+export function softRepeatsBundled(
+  custom: { pos?: string; forms: Partial<Record<LangCode, Form>> },
+  bundled: { pos?: string; forms: Partial<Record<LangCode, Form>> },
+): boolean {
+  if (normalizePos(custom.pos ?? "") !== normalizePos(bundled.pos ?? "")) return false;
+  const codes = LANG_CODES.filter((code) => formCitation(custom.forms[code]));
+  if (codes.length === 0) return false;
+  return codes.every((code) => {
+    const left = formCitation(custom.forms[code]);
+    const right = formCitation(bundled.forms[code]);
+    if (!left || !right) return false;
+    return sameCitation(code, left, right);
+  });
+}
+
 export function entrySignature(entry: Entry): string {
   return wordSignature(entry);
 }
 
 /** Drop custom cards that repeat a bundled card so the full deck does not quiz them twice. */
 export function withCustomEntries(bundled: Entry[], custom: Entry[]): Entry[] {
-  const extras = custom.filter((entry) => entry.custom && !bundled.some((item) => repeatsBundled(entry, item)));
+  const extras = custom.filter(
+    (entry) =>
+      entry.custom &&
+      !bundled.some((item) => repeatsBundled(entry, item) || softRepeatsBundled(entry, item)),
+  );
   return [...bundled, ...extras];
 }
 

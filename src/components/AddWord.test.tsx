@@ -223,4 +223,57 @@ describe("AddWord", () => {
     });
     expect(saved).toBe(false);
   });
+
+  it("allows saving when the word only exists in the built-in deck", async () => {
+    const deckEntry = {
+      id: "pl-103",
+      pos: "noun",
+      ranks: { pl: 103 },
+      forms: {
+        pl: { text: "dom", accepted: [{ text: "dom" }] },
+        en: { text: "house", accepted: [{ text: "house" }] },
+      },
+    };
+    const draft: LookupDraft = {
+      pos: "noun",
+      notes: ["Found in the built-in deck."],
+      forms: {
+        pl: { text: "dom", accepted: [{ text: "dom" }] },
+        en: { text: "house", accepted: [{ text: "house" }] },
+      },
+    };
+    let savedId: string | null = null;
+    const { container } = mount(
+      <AddWord
+        deck={[deckEntry]}
+        from="pl"
+        to="en"
+        customWords={[]}
+        onSave={(word) => {
+          savedId = word.id;
+        }}
+        onCancel={() => undefined}
+        lookup={async () => draft}
+      />,
+    );
+    const input = container.querySelector("#lookup-word") as HTMLInputElement;
+    const form = container.querySelector("form");
+    await act(async () => {
+      setValue(input, "dom");
+    });
+    await act(async () => {
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("Found in the built-in deck.");
+    expect(container.textContent).not.toContain("already in the built-in deck");
+    const save = [...container.querySelectorAll("button")].find((item) => item.textContent === "Save card");
+    expect(save?.disabled).toBe(false);
+    await act(async () => {
+      save?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(savedId).toMatch(/^custom-/);
+    expect(container.textContent).toContain("Word saved");
+  });
 });

@@ -6,37 +6,24 @@ import {
 } from "./lemma";
 import { customWordsForPair, type CustomWord } from "./customWords";
 import type { LangPair } from "./languages";
-import type { Entry, Form, LangCode } from "../types";
+import type { Form, LangCode } from "../types";
 
 export { duplicateContentKey } from "./lemma";
 
 export type DuplicateHit = {
-  kind: "custom" | "deck";
+  kind: "custom";
   id: string;
   /** Citation shown in the message, usually the matched language form. */
   display: string;
   lang: LangCode;
   word?: CustomWord;
-  entry?: Entry;
 };
 
-function pairEntries(deck: Entry[], pair: LangPair): Entry[] {
-  return deck.filter((entry) => {
-    if (entry.custom) return false;
-    const a = entry.forms[pair[0]];
-    const b = entry.forms[pair[1]];
-    return Boolean(
-      a?.text.trim() &&
-        a.accepted.some((row) => row.text.trim()) &&
-        b?.text.trim() &&
-        b.accepted.some((row) => row.text.trim()),
-    );
-  });
-}
-
 /**
- * Find an existing My-words or built-in card for this pair that already has the
+ * Find an existing My-words card for this pair that already has the
  * same canonical citation in `lang` with the same part of speech.
+ * Built-in / base deck cards are not treated as duplicates — users may
+ * add a personal copy of a bundled word.
  */
 export function findDuplicateWord(opts: {
   lang: LangCode;
@@ -44,7 +31,8 @@ export function findDuplicateWord(opts: {
   pos: string;
   pair: LangPair;
   customWords: CustomWord[];
-  deck: Entry[];
+  /** Kept for call-site compatibility; built-in deck is not checked. */
+  deck?: unknown;
   excludeId?: string;
   lemmaIndex?: LemmaIndex | null;
 }): DuplicateHit | null {
@@ -66,24 +54,12 @@ export function findDuplicateWord(opts: {
     };
   }
 
-  for (const entry of pairEntries(opts.deck, opts.pair)) {
-    if (normalizePos(entry.pos) !== pos) continue;
-    if (!formsMatchCitation(opts.lang, entry.forms[opts.lang], citation, opts.lemmaIndex)) continue;
-    return {
-      kind: "deck",
-      id: entry.id,
-      display: formCitation(entry.forms[opts.lang]) || citation,
-      lang: opts.lang,
-      entry,
-    };
-  }
-
   return null;
 }
 
 /**
  * After lookup / edit, check the source language form (and optionally both
- * pair languages) against My words and the built-in deck.
+ * pair languages) against My words only.
  */
 export function findDraftDuplicate(opts: {
   forms: Partial<Record<LangCode, Form>>;
@@ -92,7 +68,8 @@ export function findDraftDuplicate(opts: {
   /** Language the user typed in — checked first. */
   source: LangCode;
   customWords: CustomWord[];
-  deck: Entry[];
+  /** Kept for call-site compatibility; built-in deck is not checked. */
+  deck?: unknown;
   excludeId?: string;
   lemmaIndex?: LemmaIndex | null;
 }): DuplicateHit | null {
@@ -107,7 +84,6 @@ export function findDraftDuplicate(opts: {
       pos: opts.pos,
       pair: opts.pair,
       customWords: opts.customWords,
-      deck: opts.deck,
       excludeId: opts.excludeId,
       lemmaIndex: opts.lemmaIndex,
     });

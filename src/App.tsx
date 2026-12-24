@@ -1048,18 +1048,7 @@ export function App() {
             onViewList={() => setScreen("list")}
             onQuizMyWords={(word) => quizMyWords(word)}
             onOpenExisting={(hit) => {
-              if (hit.kind === "custom" && hit.word) {
-                quizMyWords(hit.word);
-                return;
-              }
-              if (hit.entry) {
-                const next: Settings = { ...settings, mode: "quiz", range: settings.range };
-                setSettings(next);
-                setSession(
-                  selectCards([hit.entry], accuracy.read(settings.from, settings.to), next.focus, 10),
-                );
-                setScreen("home");
-              }
+              if (hit.word) quizMyWords(hit.word);
             }}
           />
         )}
