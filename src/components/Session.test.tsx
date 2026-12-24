@@ -228,6 +228,7 @@ describe("Session advance shortcut", () => {
     expect(prompt(container)).toBe("dog");
   });
 
+  // Word Quiz and Study keep the retype-after-miss gate (sentence quiz does not).
   it.each([
     ["study", "Reveal", "kot"],
     ["quiz", "Skip", "kot"],

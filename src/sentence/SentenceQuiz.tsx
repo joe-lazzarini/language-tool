@@ -12,13 +12,12 @@ import {
   SPECIAL_LETTERS,
   type LangCode,
 } from "../lib/languages";
-import { canAdvanceAfterReveal, mustConfirmRetype } from "../lib/retypeGate";
 import {
   uniqueMissedSentences,
   uniqueMissedSentenceWords,
 } from "../lib/sessionResults";
 import type { Entry } from "../types";
-import { gradeSentence, isCorrectSentence, type GradePart } from "./check";
+import { gradeSentence, type GradePart } from "./check";
 import {
   generateSentences,
   MIN_READY_SENTENCES,
@@ -142,8 +141,6 @@ export function SentenceQuiz({
   const [input, setInput] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [correct, setCorrect] = useState<boolean | null>(null);
-  const [retypeConfirmed, setRetypeConfirmed] = useState(false);
-  const [retypeHint, setRetypeHint] = useState<string | null>(null);
   const [gradeParts, setGradeParts] = useState<GradePart[] | null>(null);
   const [results, setResults] = useState<
     { sentence: PracticeSentence; correct: boolean; given: string; wrongTokens?: string[] }[]
@@ -201,17 +198,14 @@ export function SentenceQuiz({
 
   const sentence = round[index];
   const specials = SPECIAL_LETTERS[to] ?? [];
-  const awaitingRetype = mustConfirmRetype(revealed, correct, retypeConfirmed);
-  const canAdvance = canAdvanceAfterReveal(revealed, correct, retypeConfirmed);
 
   useEffect(() => {
-    if (phase !== "round" || done) return;
-    if (canAdvance) {
-      inputRef.current?.blur();
-      return;
-    }
-    inputRef.current?.focus();
-  }, [phase, index, done, canAdvance, awaitingRetype]);
+    if (phase === "round" && !done) inputRef.current?.focus();
+  }, [phase, index, done]);
+
+  useEffect(() => {
+    if (revealed) inputRef.current?.blur();
+  }, [revealed]);
 
   function toggle(id: string, manual: boolean) {
     // toggleManual writes the flag to both direction docs for the pair.
@@ -229,8 +223,6 @@ export function SentenceQuiz({
     setInput("");
     setRevealed(false);
     setCorrect(null);
-    setRetypeConfirmed(false);
-    setRetypeHint(null);
     setGradeParts(null);
     resultsRef.current = [];
     setResults([]);
@@ -250,7 +242,7 @@ export function SentenceQuiz({
   }
 
   function insertLetter(letter: string) {
-    if (canAdvance) return;
+    if (revealed) return;
     const field = inputRef.current;
     if (!field) {
       setInput((value) => value + letter);
@@ -267,12 +259,6 @@ export function SentenceQuiz({
     });
   }
 
-  function beginMissRetype() {
-    setRetypeConfirmed(false);
-    setRetypeHint(null);
-    setInput("");
-  }
-
   function check(given = input) {
     if (!sentence || revealed || shouldBlockGradeOrAdvance(composingRef.current)) return;
     const grade = gradeSentence(given, sentence.accepted, to, from);
@@ -281,11 +267,6 @@ export function SentenceQuiz({
     setRevealed(true);
     const wrongTokens = grade.correct ? undefined : grade.parts.filter((part) => !part.ok).map((part) => part.text);
     commitSentenceResult(sentence, grade.correct, given.trim(), wrongTokens);
-    if (!grade.correct) beginMissRetype();
-    else {
-      setRetypeConfirmed(false);
-      setRetypeHint(null);
-    }
   }
 
   function skip() {
@@ -295,21 +276,6 @@ export function SentenceQuiz({
     setGradeParts(null);
     setRevealed(true);
     commitSentenceResult(sentence, false, input.trim());
-    beginMissRetype();
-  }
-
-  function confirmRetype(given = input) {
-    if (!sentence || !awaitingRetype || shouldBlockGradeOrAdvance(composingRef.current)) return;
-    if (!given.trim()) return;
-    const ok = isCorrectSentence(given, sentence.accepted, to, from);
-    if (!ok) {
-      setRetypeHint("Not quite — type one of the answers above.");
-      // Confirm was likely tapped; restore focus so the mobile keyboard stays up.
-      requestAnimationFrame(() => inputRef.current?.focus());
-      return;
-    }
-    setRetypeConfirmed(true);
-    setRetypeHint(null);
   }
 
   function finish() {
@@ -318,7 +284,7 @@ export function SentenceQuiz({
   }
 
   function next() {
-    if (!canAdvanceAfterReveal(revealed, correct, retypeConfirmed)) return;
+    if (!revealed) return;
     if (indexRef.current + 1 >= round.length) {
       finish();
       return;
@@ -328,8 +294,6 @@ export function SentenceQuiz({
     setInput("");
     setRevealed(false);
     setCorrect(null);
-    setRetypeConfirmed(false);
-    setRetypeHint(null);
     setGradeParts(null);
   }
 
@@ -352,7 +316,7 @@ export function SentenceQuiz({
       const result = applyAdvanceKey(heldKeys.current, {
         key: event.key,
         repeat: event.repeat,
-        revealed: canAdvance,
+        revealed,
         composing,
         altKey: event.altKey,
         ctrlKey: event.ctrlKey,
@@ -374,7 +338,7 @@ export function SentenceQuiz({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [phase, canAdvance, done]);
+  }, [phase, revealed, done]);
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -382,10 +346,6 @@ export function SentenceQuiz({
     if (!revealed) {
       if (!input.trim()) return;
       check();
-      return;
-    }
-    if (awaitingRetype) {
-      confirmRetype();
       return;
     }
     next();
@@ -511,16 +471,13 @@ export function SentenceQuiz({
         </article>
         <form className="answer" onSubmit={onSubmit}>
           <label className="sr" htmlFor="sentence-answer">
-            {awaitingRetype ? "Retype the correct sentence" : "Your translation"}
+            Your translation
           </label>
           <input
             id="sentence-answer"
             ref={inputRef}
             value={input}
-            onChange={(event) => {
-              setInput(event.target.value);
-              if (retypeHint) setRetypeHint(null);
-            }}
+            onChange={(event) => setInput(event.target.value)}
             onCompositionStart={() => {
               composingRef.current = true;
             }}
@@ -536,21 +493,16 @@ export function SentenceQuiz({
             autoCorrect="off"
             autoComplete="off"
             spellCheck={false}
-            enterKeyHint={canAdvance ? "go" : "done"}
+            enterKeyHint={revealed ? "go" : "done"}
             lang={languageByCode(to).locale}
-            placeholder={
-              awaitingRetype
-                ? "Type the correct sentence"
-                : answerPlaceholder(to).replace("word", "sentence")
-            }
-            disabled={canAdvance}
-            aria-invalid={retypeHint ? true : undefined}
+            placeholder={answerPlaceholder(to).replace("word", "sentence")}
+            disabled={revealed}
           />
-          {languageByCode(to).answerHint && !canAdvance ? (
+          {languageByCode(to).answerHint && !revealed ? (
             <p className="hint">{languageByCode(to).answerHint}</p>
           ) : null}
           <SpecialKeys
-            letters={!canAdvance ? specials : []}
+            letters={!revealed ? specials : []}
             label={`${languageName(to)} letters`}
             onInsert={insertLetter}
           />
@@ -564,18 +516,6 @@ export function SentenceQuiz({
                   Skip
                 </button>
               </>
-            ) : awaitingRetype ? (
-              <div className="next-row">
-                <button type="submit" className="primary" disabled={!input.trim()}>
-                  Confirm
-                </button>
-                <p className="hint retype-hint">Type the correct sentence to continue</p>
-                {retypeHint ? (
-                  <p className="bad-text retype-feedback" role="status">
-                    {retypeHint}
-                  </p>
-                ) : null}
-              </div>
             ) : (
               <div className="next-row">
                 <button type="submit" className="primary">
