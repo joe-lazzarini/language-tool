@@ -66,6 +66,18 @@ export type LangParse = {
   formOfLemma?: string;
 };
 
+/**
+ * When a typed surface has no language section of its own, Translingual
+ * SI / abbreviation templates can still name the full citation form to follow
+ * (e.g. Polish "dag" → dekagram via {{SI-unit-abb|deca|gram|…}}).
+ */
+export type AbbreviationExpansion = {
+  /** Full-form page titles to try, in preference order. */
+  candidates: string[];
+  /** True when the page is only a symbol/abbrev in Translingual (no source-lang section). */
+  ambiguousWithoutLang: boolean;
+};
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -92,6 +104,113 @@ export function extractLanguageSection(wikitext: string, lang: LangCode): string
   const rest = wikitext.slice(match.index + match[0].length);
   const next = /^==[^=]/m.exec(rest);
   return next ? rest.slice(0, next.index) : rest;
+}
+
+export function extractTranslingualSection(wikitext: string): string | null {
+  const match = /^==\s*Translingual\s*==\s*$/m.exec(wikitext);
+  if (!match) return null;
+  const rest = wikitext.slice(match.index + match[0].length);
+  const next = /^==[^=]/m.exec(rest);
+  return next ? rest.slice(0, next.index) : rest;
+}
+
+/** Bidirectional spelling variants for SI prefixes on Wiktionary page titles. */
+const SI_PREFIX_VARIANTS: Record<string, string[]> = {
+  deca: ["deca", "deka"],
+  deka: ["deka", "deca"],
+  hecto: ["hecto", "hekto"],
+  hekto: ["hekto", "hecto"],
+  deci: ["deci", "decy", "dezi"],
+  decy: ["decy", "deci"],
+  dezi: ["dezi", "deci"],
+  centi: ["centi", "centy", "zenti"],
+  centy: ["centy", "centi"],
+  zenti: ["zenti", "centi"],
+  milli: ["milli", "mili"],
+  mili: ["mili", "milli"],
+  micro: ["micro", "mikro"],
+  mikro: ["mikro", "micro"],
+};
+
+/** Bidirectional spelling variants for SI unit stems on Wiktionary page titles. */
+const SI_UNIT_VARIANTS: Record<string, string[]> = {
+  gram: ["gram", "gramme", "gramm"],
+  gramme: ["gramme", "gram", "gramm"],
+  gramm: ["gramm", "gram", "gramme"],
+  meter: ["meter", "metre", "metr"],
+  metre: ["metre", "meter", "metr"],
+  metr: ["metr", "meter", "metre"],
+  liter: ["liter", "litre", "litr"],
+  litre: ["litre", "liter", "litr"],
+  litr: ["litr", "liter", "litre"],
+};
+
+function spellingVariants(value: string, table: Record<string, string[]>): string[] {
+  const key = value.trim().toLowerCase();
+  if (!key) return [];
+  const listed = table[key];
+  if (listed) return listed;
+  return [key];
+}
+
+function joinSiCandidates(prefix: string, unit: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const p of spellingVariants(prefix, SI_PREFIX_VARIANTS)) {
+    for (const u of spellingVariants(unit, SI_UNIT_VARIANTS)) {
+      const form = `${p}${u}`;
+      if (seen.has(form)) continue;
+      seen.add(form);
+      out.push(form);
+    }
+  }
+  return out;
+}
+
+/**
+ * Full-form citation candidates from Translingual SI abbreviation templates.
+ * Prefers the English-style spelling first, then common language variants
+ * (deka/deca, metr/meter, gramm/gram, …).
+ */
+export function siUnitExpansionCandidates(section: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const pushAll = (forms: string[]) => {
+    for (const form of forms) {
+      if (!form || seen.has(form)) continue;
+      seen.add(form);
+      out.push(form);
+    }
+  };
+
+  for (const match of section.matchAll(/\{\{SI-unit-abb\|([^|}]+)\|([^|}]+)/gi)) {
+    pushAll(joinSiCandidates(match[1], match[2]));
+  }
+  // {{SI-unit-abb2|centi|meter|metre|length}} — both unit spellings.
+  for (const match of section.matchAll(/\{\{SI-unit-abb2\|([^|}]+)\|([^|}]+)\|([^|}]+)/gi)) {
+    pushAll(joinSiCandidates(match[1], match[2]));
+    pushAll(joinSiCandidates(match[1], match[3]));
+  }
+  return out;
+}
+
+/**
+ * When the requested language has no section, recover citation forms from
+ * Translingual abbreviation / SI-unit templates on the same page.
+ */
+export function parseAbbreviationExpansion(
+  wikitext: string,
+  lang: LangCode,
+): AbbreviationExpansion | null {
+  if (extractLanguageSection(wikitext, lang)) {
+    return null;
+  }
+  const translingual = extractTranslingualSection(wikitext);
+  if (!translingual) return null;
+
+  const candidates = siUnitExpansionCandidates(translingual);
+  if (candidates.length === 0) return null;
+  return { candidates, ambiguousWithoutLang: true };
 }
 
 function firstPos(section: string): string {
@@ -168,9 +287,9 @@ function findFormOf(section: string, lang: LangCode): string | undefined {
     push(match[2], "template", posHint);
   }
 
-  // 3) Shared form-of / inflection templates with an explicit language code.
+  // 3) Shared form-of / inflection / abbreviation templates with an explicit language code.
   const sharedNames =
-    "plural of|inflection of|infl of|form of|verb form of|noun form of|adj form of|past participle of|participle of|conjugation of";
+    "plural of|inflection of|infl of|form of|verb form of|noun form of|adj form of|past participle of|participle of|conjugation of|abbreviation of|abbr of|short for|initialism of|acronym of|clipping of|alternative spelling of";
   const sharedRe = new RegExp(`\\{\\{(?:${sharedNames})\\|([a-z-]{2,3})\\|([^|}]+)`, "gi");
   for (const match of section.matchAll(sharedRe)) {
     if (match[1].toLowerCase() !== lang) continue;
@@ -183,7 +302,15 @@ function findFormOf(section: string, lang: LangCode): string | undefined {
           ? "noun"
           : name.includes("participle") || name.includes("conjugation")
             ? "verb"
-            : undefined;
+            : name.includes("abbreviation") ||
+                name.includes("abbr") ||
+                name.includes("short for") ||
+                name.includes("initialism") ||
+                name.includes("acronym") ||
+                name.includes("clipping") ||
+                name.includes("alternative spelling")
+              ? "noun"
+              : undefined;
     push(match[2], "template", posHint);
   }
 
