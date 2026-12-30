@@ -9,7 +9,11 @@ import {
 } from "./lemma";
 import { lemmaCandidates } from "./lemmaRules";
 import { pickMemoryTranslations, type MemoryPayload } from "./mymemory";
-import { parseLangEntry, type LangParse } from "./wiktionary";
+import {
+  parseAbbreviationExpansion,
+  parseLangEntry,
+  type LangParse,
+} from "./wiktionary";
 import { LANG_CODES, languageByCode, pivotLanguage } from "./languages";
 import { normalizeAnswer } from "./match";
 import type { AcceptedAnswer, Entry, Form, LangCode } from "../types";
@@ -114,6 +118,12 @@ type WikiLookup = {
   forms: Partial<Record<LangCode, AcceptedAnswer[]>>;
   /** True when Wiktionary (or a verified rule) rewrote the typed surface. */
   remapped: boolean;
+  /**
+   * When true, do not fill gaps from MyMemory using the typed surface.
+   * Used for Translingual-only abbreviations (dag, kg, …) whose page has no
+   * source-language section — MT often picks a different language's sense.
+   */
+  skipMemory?: boolean;
 };
 
 async function fetchWikiPageVariants(
@@ -192,6 +202,73 @@ function isVerifiedLemmaPage(parsed: LangParse | null, candidate: string, lang: 
   return Boolean(parsed.pos) || parsed.glosses.length > 0 || Object.keys(parsed.translations).length > 0;
 }
 
+/**
+ * Follow Translingual SI / abbreviation expansions when the typed title has no
+ * section for `source` (Polish "dag" → dekagram, English "kg" → kilogram).
+ */
+async function lookupExpandedAbbreviation(
+  query: string,
+  source: LangCode,
+  wikitext: string,
+  fetchImpl: typeof fetch,
+): Promise<WikiLookup | null> {
+  const expansion = parseAbbreviationExpansion(wikitext, source);
+  if (!expansion) return null;
+
+  let fetches = 0;
+  for (const candidate of expansion.candidates) {
+    if (foldLemmaKey(candidate, source) === foldLemmaKey(query, source)) continue;
+    if (fetches >= MAX_ABBREV_EXPANSION_FETCHES) break;
+    fetches += 1;
+    const followed = await fetchWikiPageVariants(candidate, source, fetchImpl);
+    if (!followed) continue;
+    const parsed = parseLangEntry(followed.wikitext, source);
+    if (!parsed) continue;
+
+    // Prefer an identity citation page; if the candidate is itself a form-of /
+    // alt spelling, follow that lemma the same way as ordinary form pages.
+    let lemma = parsed.formOfLemma || pageLemma(followed.title) || candidate;
+    let resolved = parsed;
+    if (
+      parsed.formOfLemma &&
+      foldLemmaKey(parsed.formOfLemma, source) !== foldLemmaKey(candidate, source)
+    ) {
+      const deeper = await fetchWikiPageVariants(parsed.formOfLemma, source, fetchImpl);
+      if (deeper) {
+        const next = parseLangEntry(deeper.wikitext, source);
+        if (next && isVerifiedLemmaPage(next, parsed.formOfLemma, source)) {
+          resolved = next;
+          lemma = parsed.formOfLemma;
+        }
+      }
+    } else if (!isVerifiedLemmaPage(parsed, lemma, source)) {
+      continue;
+    }
+
+    const forms = answersFromParse(resolved, source, lemma);
+    await fillTranslationGaps(forms, source, lemma, fetchImpl);
+    return {
+      pos: resolved.pos || "noun",
+      lemma,
+      forms,
+      remapped: foldLemmaKey(lemma, source) !== foldLemmaKey(query, source),
+    };
+  }
+
+  // Expansion names exist, but no source-language page — leave gaps blank rather
+  // than letting MyMemory invent a sense from another language on the same title.
+  if (expansion.ambiguousWithoutLang) {
+    return {
+      pos: "word",
+      lemma: query,
+      forms: { [source]: [{ text: query }] },
+      remapped: false,
+      skipMemory: true,
+    };
+  }
+  return null;
+}
+
 async function lookupWiktionary(
   query: string,
   source: LangCode,
@@ -221,7 +298,9 @@ async function lookupWiktionary(
       }
     }
   }
-  if (!parsed) return null;
+  if (!parsed) {
+    return lookupExpandedAbbreviation(query, source, page.wikitext, fetchImpl);
+  }
 
   const forms = answersFromParse(parsed, source, lemma);
   await fillTranslationGaps(forms, source, lemma, fetchImpl);
@@ -234,6 +313,8 @@ async function lookupWiktionary(
  */
 /** Cap sequential Wiktionary probes so a long candidate list cannot stall Add a word. */
 const MAX_RULE_CANDIDATE_FETCHES = 8;
+/** Cap SI / abbreviation expansion probes (deka/deca × gram/gramme/gramm, …). */
+const MAX_ABBREV_EXPANSION_FETCHES = 6;
 
 async function lookupVerifiedRuleLemma(
   query: string,
@@ -371,6 +452,7 @@ export async function lookupWord(
   }
 
   let wikiNote = false;
+  let wikiSkipMemory = false;
   try {
     const surfaceForWiki = forms[source]?.accepted[0]?.text || lookupQuery;
     let wiki = await lookupWiktionary(surfaceForWiki, source, fetchImpl);
@@ -382,7 +464,8 @@ export async function lookupWord(
       if (ruled) wiki = ruled;
     }
     if (wiki) {
-      if (!deckHit && wiki.pos) pos = wiki.pos;
+      wikiSkipMemory = Boolean(wiki.skipMemory);
+      if (!deckHit && wiki.pos && !wiki.skipMemory) pos = wiki.pos;
       const wikiChanged =
         wiki.remapped || foldLemmaKey(wiki.lemma, source) !== foldLemmaKey(query, source);
       if (!deckHit && wikiChanged && !lemma) {
@@ -397,13 +480,21 @@ export async function lookupWord(
         if (applyAnswers(forms, code, wiki.forms[code])) wikiNote = true;
       }
       if (wikiNote) notes.push("Translations from English Wiktionary.");
+      if (wiki.skipMemory && missing().some((code) => code !== source)) {
+        notes.push(
+          "This abbreviation has no entry in the selected language. Fill in the translation, then save.",
+        );
+      }
     }
   } catch {
     notes.push("Wiktionary didn't respond.");
   }
 
   const gaps = targets.filter((code) => code !== source && !forms[code]);
-  if (gaps.length > 0) {
+  // Translingual-only abbreviations (no source-language section) are too ambiguous
+  // for MyMemory — it often returns another language's sense on the same title
+  // (Polish "dag" → "day" from Dutch/Scandinavian).
+  if (gaps.length > 0 && !wikiSkipMemory) {
     const sourceText = forms[source]?.accepted[0]?.text || lookupQuery;
     const filled = await Promise.all(
       gaps.map(async (code) => {
