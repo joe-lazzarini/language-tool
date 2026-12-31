@@ -64,6 +64,7 @@ function renderHome(overrides: Partial<Parameters<typeof Home>[0]> = {}) {
       sentence={sentence}
       onStart={() => undefined}
       onAdd={() => undefined}
+      onImport={() => undefined}
       onList={() => undefined}
       onProgress={() => undefined}
       onSentence={() => undefined}
@@ -156,6 +157,19 @@ describe("Home practice source", () => {
   it("hides the this-week goal line when there is no goal", () => {
     const { container } = renderHome({ weekGoalLine: null });
     expect(container.querySelector(".progress-week-line")).toBeNull();
+  });
+
+  it("offers Import words beside Add a word", () => {
+    const opens: string[] = [];
+    const { container } = renderHome({
+      onImport: () => opens.push("import"),
+    });
+    const button = [...container.querySelectorAll("button")].find((item) => item.textContent === "Import words");
+    expect(button).toBeTruthy();
+    act(() => {
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(opens).toEqual(["import"]);
   });
 
   it("exposes Newer words bias next to study options", () => {

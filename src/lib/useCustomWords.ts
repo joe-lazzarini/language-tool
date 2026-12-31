@@ -5,6 +5,7 @@ import {
   readWordStore,
   toFirestoreWord,
   upsertWord,
+  WordStoreQuotaError,
   writeWordStore,
   type CustomWord,
 } from "./customWords";
@@ -147,21 +148,32 @@ export function useCustomWords() {
       nextWords = upsertWord(nextWords, word);
       tombstones = tombstones.filter((id) => id !== word.id);
     }
-    writeWordStore({
-      words: nextWords,
-      tombstones,
-      accountRevision: store.accountRevision,
-    });
+    try {
+      writeWordStore({
+        words: nextWords,
+        tombstones,
+        accountRevision: store.accountRevision,
+      });
+    } catch (error) {
+      if (error instanceof WordStoreQuotaError) {
+        setError(error.message);
+        throw error;
+      }
+      throw error;
+    }
     setWords(readWordStore().words);
     const uid = accountRef.current?.uid;
     if (!uid) return;
-    try {
-      const api = await loadFirebase();
-      if (!api) return;
-      await api.writeWords(uid, stored);
-    } catch {
-      setError("Saved on this device. It will sync to your account the next time sign-in works.");
-    }
+    // Local write already succeeded — show success without waiting on Firestore.
+    // writeWords groups by wordPack shard (one merge per affected pack).
+    void loadFirebase()
+      .then(async (api) => {
+        if (!api || accountRef.current?.uid !== uid) return;
+        await api.writeWords(uid, stored);
+      })
+      .catch(() => {
+        setError("Saved on this device. It will sync to your account the next time sign-in works.");
+      });
   }
 
   async function saveWord(word: CustomWord) {

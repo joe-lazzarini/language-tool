@@ -570,10 +570,30 @@ export function readWordStore(
   return norm.store;
 }
 
+function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = "name" in error ? String((error as { name: unknown }).name) : "";
+  const code = "code" in error ? Number((error as { code: unknown }).code) : NaN;
+  return name === "QuotaExceededError" || name === "NS_ERROR_DOM_QUOTA_REACHED" || code === 22 || code === 1014;
+}
+
+/** Thrown when localStorage refuses a My-words write (browser quota). */
+export class WordStoreQuotaError extends Error {
+  constructor(message = "This browser is out of storage space for My words.") {
+    super(message);
+    this.name = "WordStoreQuotaError";
+  }
+}
+
 export function writeWordStore(
   store: WordStore,
   storage: Pick<Storage, "setItem"> | null = browserStorage(),
 ): void {
   if (!storage) return;
-  storage.setItem(WORD_STORAGE_KEY, JSON.stringify(store));
+  try {
+    storage.setItem(WORD_STORAGE_KEY, JSON.stringify(store));
+  } catch (error) {
+    if (isQuotaExceededError(error)) throw new WordStoreQuotaError();
+    throw error;
+  }
 }
