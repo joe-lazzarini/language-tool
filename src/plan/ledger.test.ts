@@ -6,6 +6,7 @@ import {
   mergeLedgerField,
   observeAnswer,
   reconcile,
+  reconcileLedgerDoc,
 } from "./ledger";
 import type { LedgerDoc } from "./types";
 
@@ -92,6 +93,34 @@ describe("reconcile", () => {
     expect(reconcile([0, -1], eligible(250))).toEqual([0, -1]);
     expect(reconcile([100, 80], eligible(250))).toEqual([100, 80]);
     expect(reconcile([100, -1], learning(250))).toEqual([100, -1]);
+  });
+});
+
+describe("reconcileLedgerDoc", () => {
+  it("stamps learnedAt from combined stats after a cross-device merge", () => {
+    const doc: LedgerDoc = {
+      words: {
+        ready: [100, -1],
+        already: [80, 90],
+        fresh: [120, -1],
+      },
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const forward = new Map([
+      ["ready", eligible(250)],
+      ["already", eligible(90)],
+      ["fresh", learning(130)],
+    ]);
+    const next = reconcileLedgerDoc(doc, forward, new Map(), "2026-01-02T00:00:00.000Z");
+    expect(next).toEqual({
+      words: {
+        ready: [100, 250],
+        already: [80, 90],
+        fresh: [120, -1],
+      },
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
+    expect(reconcileLedgerDoc(next!, forward, new Map())).toBeNull();
   });
 });
 

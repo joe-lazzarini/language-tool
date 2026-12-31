@@ -61,15 +61,19 @@ export function listPairWords(deckEntries: readonly Entry[], pairWords: readonly
 
 /**
  * Effective importedAt for reporting.
- * custom → createdAt; deck → ledger (0 / missing = before tracking); both → earliest.
+ * custom → createdAt; deck → ledger (0 / missing = before tracking);
+ * both → earliest *real* timestamp (0 is a sentinel, not a time).
  */
 export function effectiveImportedAt(tuple: LedgerTuple | undefined, customCreatedAtMs?: number): number {
-  if (tuple) {
-    if (customCreatedAtMs === undefined) return tuple[0];
-    if (tuple[0] === 0) return 0;
-    return Math.min(tuple[0], customCreatedAtMs);
+  const ledgerImported = tuple ? tuple[0] : undefined;
+  const realLedger = ledgerImported !== undefined && ledgerImported > 0 ? ledgerImported : undefined;
+  if (realLedger !== undefined && customCreatedAtMs !== undefined) {
+    return Math.min(realLedger, customCreatedAtMs);
   }
-  return customCreatedAtMs ?? 0;
+  if (customCreatedAtMs !== undefined) return customCreatedAtMs;
+  if (realLedger !== undefined) return realLedger;
+  // No real timestamp: before-tracking sentinel (or missing → 0).
+  return 0;
 }
 
 /**

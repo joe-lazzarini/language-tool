@@ -1,5 +1,5 @@
+import { combinePairStat, type WordStat } from "../accuracy/stats";
 import { isEligiblePair } from "../sentence/vocab";
-import type { WordStat } from "../accuracy/stats";
 import type { LedgerDoc, LedgerTuple } from "./types";
 
 /** Combined-pair eligibility: known and not weak. */
@@ -39,6 +39,30 @@ export function reconcile(entry: LedgerTuple, combined: WordStat | undefined): L
     return [importedAt, combined.lastSeen];
   }
   return entry;
+}
+
+/**
+ * Reconcile every row in a ledger against combined forward/reverse stats.
+ * Returns a new doc when any learnedAt was stamped; otherwise null.
+ */
+export function reconcileLedgerDoc(
+  doc: LedgerDoc,
+  forward: ReadonlyMap<string, WordStat>,
+  reverse: ReadonlyMap<string, WordStat>,
+  updatedAt = new Date().toISOString(),
+): LedgerDoc | null {
+  let changed = false;
+  const words = { ...doc.words };
+  for (const [id, tuple] of Object.entries(doc.words)) {
+    const combined = combinePairStat(forward.get(id), reverse.get(id));
+    const nextTuple = reconcile(tuple, combined);
+    if (nextTuple[0] !== tuple[0] || nextTuple[1] !== tuple[1]) {
+      words[id] = nextTuple;
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  return { words, updatedAt };
 }
 
 /** Minimum of values that are not -1; -1 only when every input is -1. */

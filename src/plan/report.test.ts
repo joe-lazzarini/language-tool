@@ -191,6 +191,34 @@ describe("buildPlanReport", () => {
     expect(report.overall.learned).toBe(1);
   });
 
+  it("counts a custom word added after the goal start even when ledger importedAt is 0", () => {
+    const created = "2026-04-10T12:00:00.000Z";
+    const goal: Goal = {
+      kind: "total",
+      target: 10,
+      startDay: "2026-04-01",
+      endDay: "2026-06-30",
+      updatedAt: "2026-04-01T00:00:00.000Z",
+    };
+    const word = custom("custom-new", "gadget", "Gerät", created);
+    const ledger: LedgerDoc = {
+      // Pre-tracking sentinel on the custom id (e.g. practiced before plan tracking existed).
+      words: { "custom-new": [0, -1] },
+      updatedAt: created,
+    };
+    const report = buildPlanReport({
+      goal,
+      pairWords: [word],
+      deckEntries: [],
+      ledger,
+      forward: new Map(),
+      reverse: new Map(),
+      now: new Date(2026, 3, 12, 12),
+    });
+    expect(report.overall.added).toBe(1);
+    expect(report.week.added.done).toBe(1);
+  });
+
   it("counts slipped words and learnedBeforeGoal", () => {
     const goal: Goal = {
       kind: "total",

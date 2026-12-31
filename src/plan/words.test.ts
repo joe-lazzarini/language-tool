@@ -44,10 +44,13 @@ describe("listPairWords", () => {
 });
 
 describe("effectiveImportedAt", () => {
-  it("uses the earliest of ledger and custom createdAt", () => {
+  it("uses the earliest real timestamp of ledger and custom createdAt", () => {
     expect(effectiveImportedAt([200, -1], 100)).toBe(100);
-    expect(effectiveImportedAt([0, -1], 100)).toBe(0);
+    expect(effectiveImportedAt([50, -1], 100)).toBe(50);
+    // importedAt=0 is a before-tracking sentinel, not a real time — use createdAt.
+    expect(effectiveImportedAt([0, -1], 100)).toBe(100);
     expect(effectiveImportedAt(undefined, 100)).toBe(100);
+    expect(effectiveImportedAt([0, -1], undefined)).toBe(0);
     expect(effectiveImportedAt(undefined, undefined)).toBe(0);
   });
 });

@@ -753,6 +753,159 @@ a {
   font-size: 1.25rem;
 }
 
+.progress-week-line {
+  margin: -8px 0 0;
+}
+
+.goal-panel {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.goal-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.goal-panel-head h2 {
+  margin: 0;
+}
+
+.goal-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.goal-form,
+.goal-status,
+.goal-confirm,
+.goal-week,
+.goal-overall {
+  display: grid;
+  gap: 10px;
+}
+
+.goal-duration {
+  display: grid;
+  gap: 10px;
+}
+
+.goal-end-preview {
+  margin: 0;
+}
+
+.goal-state-pill {
+  margin: 0;
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.goal-state-pill.active {
+  background: #f7ead4;
+  color: #8a5a12;
+}
+
+.goal-state-pill.reached {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.goal-state-pill.ended {
+  background: var(--paper);
+  color: var(--ink-soft);
+  border: 1px solid var(--line);
+}
+
+.goal-summary {
+  margin: 0;
+}
+
+.goal-meter {
+  display: grid;
+  gap: 6px;
+}
+
+.goal-meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.goal-meter-label,
+.goal-overall-line {
+  margin: 0;
+  font-weight: 600;
+}
+
+.goal-meter-pct {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--ink-soft);
+}
+
+.goal-meter-pct.over {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.goal-meter-track {
+  width: 100%;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.goal-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+
+.goal-week h3,
+.goal-overall h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.goal-week-prorate {
+  margin: 0 0 0.55rem;
+}
+
+.goal-week-range {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.goal-help {
+  margin: 0;
+}
+
+button.linkish {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--crimson);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .progress-summary {
   display: grid;
   gap: 12px;
