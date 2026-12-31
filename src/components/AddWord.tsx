@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { SpecialKeys } from "./SpecialKeys";
 import { findDraftDuplicate, type DuplicateHit } from "../lib/duplicates";
-import { finalizeLanguage } from "../lib/forms";
+import { finalizePairForms } from "../lib/forms";
 import { formCitation, indexDeckCitations, loadLemmaIndex, type LemmaIndex } from "../lib/lemma";
 import {
   canonicalPair,
@@ -240,11 +240,7 @@ export function AddWord({
       setError(`“${duplicate.display}” is already in your words`);
       return;
     }
-    const nextForms: CustomWord["forms"] = {};
-    for (const code of pair) {
-      const form = finalizeLanguage(forms[code].text, forms[code].accepted);
-      if (form) nextForms[code] = form;
-    }
+    const nextForms = finalizePairForms(forms, pair);
     if (!nextForms[pair[0]] || !nextForms[pair[1]]) {
       setError(`Add both ${languageName(pair[0])} and ${languageName(pair[1])} before saving.`);
       return;

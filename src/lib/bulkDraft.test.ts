@@ -98,6 +98,12 @@ describe("bulkDraft", () => {
 
   it("defaults ready rows selected when both sides exist", () => {
     const edit = defaultEditForItem(item, "pl", "en");
-    expect(edit).toEqual({ lemma: "pies", translation: "dog", selected: true });
+    expect(edit).toEqual({
+      lemma: "pies",
+      translation: "dog",
+      selected: true,
+      lemmaAnswers: [{ text: "pies" }],
+      translationAnswers: [{ text: "dog" }],
+    });
   });
 });

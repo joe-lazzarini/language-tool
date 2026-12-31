@@ -324,6 +324,83 @@ describe("ImportWords", () => {
     expect(localStorage.getItem(WORD_STORAGE_KEY)).toContain("dom");
   });
 
+  it("lists each lookup sense on the review screen and saves them separately", async () => {
+    const saved: ReturnType<typeof createCustomWord>[] = [];
+    const runImport = vi.fn(async (): Promise<BulkRunResult> => ({
+      items: [
+        {
+          key: "chłodzić",
+          surfaces: ["chłodzić"],
+          lemma: "chłodzić",
+          pos: "verb",
+          forms: {
+            pl: { text: "chłodzić", accepted: [{ text: "chłodzić" }] },
+            en: {
+              text: "to cool / to chill / to refrigerate",
+              accepted: [{ text: "to cool" }, { text: "to chill" }, { text: "to refrigerate" }],
+            },
+          },
+          status: "ready",
+        },
+      ],
+      memoryExhausted: false,
+    }));
+
+    const { container } = mount(
+      <ImportWords
+        deck={[]}
+        from="pl"
+        to="en"
+        customWords={[]}
+        runImport={runImport}
+        onSaveWords={async (words) => {
+          saved.push(...words);
+        }}
+        onCancel={() => undefined}
+      />,
+    );
+
+    await act(async () => {
+      setArea(container.querySelector("#import-text") as HTMLTextAreaElement, "chłodzić");
+    });
+    await act(async () => {
+      [...container.querySelectorAll("button")]
+        .find((btn) => btn.textContent === "Look up")
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const answers = [...container.querySelectorAll("input.textin")]
+      .map((input) => (input as HTMLInputElement).value)
+      .filter((value) => value === "to cool" || value === "to chill" || value === "to refrigerate");
+    expect(answers).toEqual(["to cool", "to chill", "to refrigerate"]);
+    expect(container.textContent).not.toContain("to cool / to chill / to refrigerate");
+
+    const first = [...container.querySelectorAll("input.textin")].find(
+      (input) => (input as HTMLInputElement).value === "to cool",
+    ) as HTMLInputElement;
+    act(() => {
+      setInput(first, "to cool, to freeze");
+    });
+    expect(
+      [...container.querySelectorAll("input.textin")].map((input) => (input as HTMLInputElement).value),
+    ).toEqual(expect.arrayContaining(["to cool", "to freeze", "to chill", "to refrigerate"]));
+
+    await act(async () => {
+      [...container.querySelectorAll("button")]
+        .find((btn) => btn.textContent?.startsWith("Add 1"))
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(saved[0]?.forms.en?.accepted.map((row) => row.text)).toEqual([
+      "to cool",
+      "to freeze",
+      "to chill",
+      "to refrigerate",
+    ]);
+  });
+
   it("shows a quota error when saving hits storage quota", async () => {
     const runImport = vi.fn(async (): Promise<BulkRunResult> => ({
       items: [readyItem("dom", "house")],

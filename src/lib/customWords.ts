@@ -1,5 +1,6 @@
 import { canonicalPair, LANG_CODES, sameLanguagePair, type LangPair } from "./languages";
 import { cloneForm } from "./forms";
+import { repairJoinedWords } from "./repairJoinedAnswers";
 import {
   canonicalCitation,
   duplicateContentKey,
@@ -193,13 +194,14 @@ export function prepareWords(words: CustomWord[]): { words: CustomWord[]; migrat
 
 export function normalizeWordStore(store: WordStore): { store: WordStore; changed: boolean } {
   const prepared = prepareWords(store.words);
+  const repaired = repairJoinedWords(prepared.words);
   return {
     store: {
-      words: prepared.words,
+      words: repaired.words,
       tombstones: store.tombstones,
       accountRevision: store.accountRevision,
     },
-    changed: prepared.migratedIds.length > 0,
+    changed: prepared.migratedIds.length > 0 || repaired.repairedIds.length > 0,
   };
 }
 
@@ -331,8 +333,14 @@ export function planSync(local: WordStore, remote: CustomWord[]): SyncPlan {
   // Drop tombstoned cards before expanding a legacy card, so a deleted id
   // cannot come back as a pair copy.
   const remoteRaw = remote.filter((word) => !tombstones.has(word.id));
-  const remoteNorm = prepareWords(remoteRaw);
-  const localNorm = prepareWords(local.words.filter((word) => !tombstones.has(word.id)));
+  const remotePrepared = prepareWords(remoteRaw);
+  const localPrepared = prepareWords(local.words.filter((word) => !tombstones.has(word.id)));
+  const repairAt = new Date().toISOString();
+  const remoteRepair = repairJoinedWords(remotePrepared.words, repairAt);
+  const localRepair = repairJoinedWords(localPrepared.words, repairAt);
+  const remoteNorm = { words: remoteRepair.words, migratedIds: remotePrepared.migratedIds };
+  const localNorm = { words: localRepair.words, migratedIds: localPrepared.migratedIds };
+  const repairedRemote = new Set(remoteRepair.repairedIds);
   const migratedRemote = new Set(remoteNorm.migratedIds);
   const remoteById = new Map(remoteNorm.words.map((word) => [word.id, word]));
   const removeRemoteIds = [...tombstones].filter((id) => remote.some((word) => word.id === id));
@@ -359,7 +367,13 @@ export function planSync(local: WordStore, remote: CustomWord[]): SyncPlan {
     if (!word.pair) continue;
     const remoteWord = remoteById.get(word.id);
     if (remoteWord) {
-      if (word.updatedAt > remoteWord.updatedAt || migratedRemote.has(word.id)) queue(word);
+      if (
+        word.updatedAt > remoteWord.updatedAt ||
+        migratedRemote.has(word.id) ||
+        repairedRemote.has(word.id)
+      ) {
+        queue(word);
+      }
       continue;
     }
     const seenAt = known[word.id];
@@ -411,6 +425,16 @@ export function planSync(local: WordStore, remote: CustomWord[]): SyncPlan {
   // A legacy account card is expanded in memory. Write every resulting pair
   // back, including copies that existed only on the account.
   for (const id of migratedRemote) {
+    const word = nextWords.find((item) => item.id === id);
+    if (word) queue(word);
+  }
+
+  // Split joined bulk-import translations and write the repaired cards back.
+  for (const id of repairedRemote) {
+    const word = nextWords.find((item) => item.id === id);
+    if (word) queue(word);
+  }
+  for (const id of localRepair.repairedIds) {
     const word = nextWords.find((item) => item.id === id);
     if (word) queue(word);
   }

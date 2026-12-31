@@ -1,5 +1,11 @@
 import type { BulkItem, BulkMode } from "../bulk/types";
 import { canonicalPair, type LangCode, type LangPair } from "./languages";
+import {
+  ANSWER_DISPLAY_JOIN,
+  expandAcceptedAnswers,
+  splitAnswerList,
+} from "./forms";
+import type { AcceptedAnswer } from "../types";
 
 export const BULK_DRAFT_STORAGE_KEY = "slowka-bulk-import-v1";
 
@@ -7,8 +13,11 @@ export type BulkDraftPhase = "input" | "running" | "review" | "summary";
 
 export type BulkRowEdit = {
   lemma: string;
+  /** Joined display of translationAnswers, kept for older drafts and tests. */
   translation: string;
   selected: boolean;
+  lemmaAnswers?: AcceptedAnswer[];
+  translationAnswers?: AcceptedAnswer[];
 };
 
 export type BulkImportDraft = {
@@ -52,6 +61,68 @@ function draftKey(pair: LangPair): string {
   return `${pair[0]}-${pair[1]}`;
 }
 
+function parseAnswers(value: unknown): AcceptedAnswer[] | null {
+  if (!Array.isArray(value)) return null;
+  const rows: AcceptedAnswer[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const text = (item as { text?: unknown }).text;
+    if (typeof text !== "string") continue;
+    const context = (item as { context?: unknown }).context;
+    rows.push(typeof context === "string" && context.trim() ? { text, context } : { text });
+  }
+  return rows;
+}
+
+export function joinAnswerTexts(answers: AcceptedAnswer[]): string {
+  return answers
+    .map((item) => item.text.trim())
+    .filter(Boolean)
+    .join(ANSWER_DISPLAY_JOIN);
+}
+
+function answersFromJoinedOrForm(
+  typed: string,
+  formAnswers: AcceptedAnswer[] | undefined,
+  formText: string | undefined,
+): AcceptedAnswer[] {
+  const trimmed = typed.trim();
+  if (formAnswers && formAnswers.length > 0) {
+    const joined = joinAnswerTexts(formAnswers);
+    if (!trimmed || trimmed === joined || trimmed === (formText ?? "").trim()) {
+      return formAnswers.map((item) => ({ ...item }));
+    }
+  }
+  const split = splitAnswerList(trimmed);
+  if (split.length > 0) return split;
+  return trimmed ? [{ text: trimmed }] : [{ text: "" }];
+}
+
+function parseEdit(value: unknown, item: BulkItem | undefined, source: LangCode, target: LangCode): BulkRowEdit | null {
+  if (!value || typeof value !== "object") return null;
+  const edit = value as Partial<BulkRowEdit>;
+  const lemma = typeof edit.lemma === "string" ? edit.lemma : "";
+  const translation = typeof edit.translation === "string" ? edit.translation : "";
+  const selected = Boolean(edit.selected);
+  const lemmaAnswers =
+    parseAnswers(edit.lemmaAnswers) ??
+    answersFromJoinedOrForm(lemma, item?.forms[source]?.accepted, item?.forms[source]?.text);
+  const translationAnswers =
+    parseAnswers(edit.translationAnswers) ??
+    answersFromJoinedOrForm(
+      translation,
+      item?.forms[target]?.accepted,
+      item?.forms[target]?.text,
+    );
+  return {
+    lemma: lemma || lemmaAnswers[0]?.text || "",
+    translation: translation || joinAnswerTexts(translationAnswers),
+    selected,
+    lemmaAnswers: lemmaAnswers.length > 0 ? lemmaAnswers : [{ text: lemma }],
+    translationAnswers: translationAnswers.length > 0 ? translationAnswers : [{ text: translation }],
+  };
+}
+
 function parseDraft(value: unknown): BulkImportDraft | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Partial<BulkImportDraft>;
@@ -67,14 +138,15 @@ function parseDraft(value: unknown): BulkImportDraft | null {
       : "input";
   // Finished jobs are not resumed — start a fresh paste next visit.
   if (phase === "summary") return null;
+  const items = record.items as BulkItem[];
+  const source = record.source;
+  const target = pair[0] === source ? pair[1] : pair[0];
+  const byKey = new Map(items.map((item) => [item.key, item]));
   const edits: Record<string, BulkRowEdit> = {};
   if (record.edits && typeof record.edits === "object") {
     for (const [key, edit] of Object.entries(record.edits)) {
-      if (!edit || typeof edit !== "object") continue;
-      const lemma = typeof edit.lemma === "string" ? edit.lemma : "";
-      const translation = typeof edit.translation === "string" ? edit.translation : "";
-      const selected = Boolean(edit.selected);
-      edits[key] = { lemma, translation, selected };
+      const parsed = parseEdit(edit, byKey.get(key), source, target);
+      if (parsed) edits[key] = parsed;
     }
   }
   return {
@@ -82,7 +154,7 @@ function parseDraft(value: unknown): BulkImportDraft | null {
     source: record.source,
     mode: record.mode,
     text: record.text,
-    items: record.items as BulkItem[],
+    items,
     edits,
     memoryExhausted: Boolean(record.memoryExhausted),
     phase: phase === "running" ? "review" : phase,
@@ -191,19 +263,58 @@ export function clearBulkDraft(
   }
 }
 
+function citationOf(item: BulkItem, lang: LangCode): string {
+  return (
+    item.forms[lang]?.accepted[0]?.text?.trim() ||
+    item.forms[lang]?.text?.trim() ||
+    ""
+  );
+}
+
 export function defaultEditForItem(
   item: BulkItem,
   source: LangCode,
   target: LangCode,
 ): BulkRowEdit {
-  const lemma =
-    item.forms[source]?.text?.trim() ||
-    item.forms[source]?.accepted[0]?.text?.trim() ||
-    item.lemma;
-  const translation =
-    item.forms[target]?.text?.trim() || item.forms[target]?.accepted[0]?.text?.trim() || "";
-  const selected = item.status === "ready" && Boolean(lemma.trim()) && Boolean(translation.trim());
-  return { lemma, translation, selected };
+  const lemmaAnswers =
+    item.forms[source]?.accepted.filter((row) => row.text.trim()).map((row) => ({ ...row })) ?? [];
+  const translationAnswers =
+    item.forms[target]?.accepted.filter((row) => row.text.trim()).map((row) => ({ ...row })) ?? [];
+  const lemma = citationOf(item, source) || item.lemma;
+  const translation = joinAnswerTexts(translationAnswers) || item.forms[target]?.text?.trim() || "";
+  const selected =
+    item.status === "ready" && Boolean(lemma.trim()) && Boolean(translation.trim());
+  return {
+    lemma,
+    translation,
+    selected,
+    lemmaAnswers: lemmaAnswers.length > 0 ? lemmaAnswers : [{ text: lemma }],
+    translationAnswers: translationAnswers.length > 0 ? translationAnswers : [{ text: translation }],
+  };
+}
+
+export function withTranslationAnswers(edit: BulkRowEdit, answers: AcceptedAnswer[]): BulkRowEdit {
+  const translationAnswers = answers.length > 0 ? answers : [{ text: "" }];
+  return {
+    ...edit,
+    translationAnswers,
+    translation: joinAnswerTexts(translationAnswers),
+  };
+}
+
+export function withLemmaAnswers(edit: BulkRowEdit, answers: AcceptedAnswer[]): BulkRowEdit {
+  const lemmaAnswers = answers.length > 0 ? answers : [{ text: "" }];
+  return {
+    ...edit,
+    lemmaAnswers,
+    lemma: lemmaAnswers[0]?.text?.trim() || edit.lemma,
+  };
+}
+
+/** Apply a typed translation, splitting comma/semicolon/slash lists into answers. */
+export function editTranslationText(edit: BulkRowEdit, translation: string): BulkRowEdit {
+  const split = expandAcceptedAnswers([{ text: translation }]);
+  return withTranslationAnswers(edit, split.length > 0 ? split : [{ text: translation }]);
 }
 
 export function mergeEditsForItems(
@@ -214,7 +325,10 @@ export function mergeEditsForItems(
 ): Record<string, BulkRowEdit> {
   const next: Record<string, BulkRowEdit> = {};
   for (const item of items) {
-    next[item.key] = previous[item.key] ?? defaultEditForItem(item, source, target);
+    const prev = previous[item.key];
+    next[item.key] = prev
+      ? parseEdit(prev, item, source, target) ?? defaultEditForItem(item, source, target)
+      : defaultEditForItem(item, source, target);
   }
   return next;
 }

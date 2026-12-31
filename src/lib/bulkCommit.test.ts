@@ -81,6 +81,46 @@ describe("bulkCommit", () => {
     expect(again.duplicates).toBe(1);
   });
 
+  it("keeps each lookup sense as its own accepted answer", () => {
+    const items = [
+      item({
+        key: "chłodzić",
+        status: "ready",
+        lemma: "chłodzić",
+        pos: "verb",
+        forms: {
+          pl: { text: "chłodzić", accepted: [{ text: "chłodzić" }] },
+          en: {
+            text: "to cool / to chill / to refrigerate",
+            accepted: [{ text: "to cool" }, { text: "to chill" }, { text: "to refrigerate" }],
+          },
+        },
+      }),
+    ];
+    const edits: Record<string, BulkRowEdit> = {
+      chłodzić: {
+        lemma: "chłodzić",
+        translation: "to cool / to chill / to refrigerate",
+        selected: true,
+        lemmaAnswers: [{ text: "chłodzić" }],
+        translationAnswers: [{ text: "to cool" }, { text: "to chill" }, { text: "to refrigerate" }],
+      },
+    };
+    const result = commitBulkSelection({
+      items,
+      edits,
+      source: "pl",
+      pair: ["en", "pl"],
+      customWords: [],
+    });
+    expect(result.words[0]?.forms.en?.accepted.map((row) => row.text)).toEqual([
+      "to cool",
+      "to chill",
+      "to refrigerate",
+    ]);
+    expect(result.words[0]?.forms.en?.text).toBe("to cool / to chill / to refrigerate");
+  });
+
   it("needs-translation becomes selectable only when filled", () => {
     const row = item({
       key: "xyz",
