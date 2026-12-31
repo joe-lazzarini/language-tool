@@ -1,7 +1,7 @@
 rules_version = '2';
 
-// Each signed-in user may read and write only their words and their
-// per-direction accuracy under users/{their uid}/.
+// Each signed-in user may read and write only their words, their
+// per-direction accuracy, and their planner goals/progress under users/{their uid}/.
 // The GitHub Pages workflow releases this file through the Firebase Rules API
 // when the github-pages environment has FIREBASE_SERVICE_ACCOUNT and
 // VITE_FIREBASE_PROJECT_ID. A rules failure does not block the site deploy.
@@ -112,6 +112,53 @@ service cloud.firestore {
     match /users/{userId}/accuracy/{dirId} {
       allow read: if isOwner(userId);
       allow create, update: if isOwner(userId) && isAccuracy(dirId, request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // Planner goals: one document per unordered pair (`de_en`, a < b).
+    // Removal is a tombstone (`removed: true`); clients merge last-writer-wins on updatedAt.
+    function isGoal(pairId, data) {
+      return pairId.matches('^[a-z]{2}_[a-z]{2}$')
+        && pairId[0:2] < pairId[3:5]
+        && data.keys().hasAll(['kind', 'target', 'startDay', 'updatedAt'])
+        && data.keys().hasOnly(['kind', 'target', 'startDay', 'endDay', 'updatedAt', 'removed'])
+        && (data.kind == 'total' || data.kind == 'weekly')
+        && data.target is int
+        && data.target > 0
+        && data.target <= 1000000
+        && data.startDay is string
+        && data.startDay.size() == 10
+        && data.updatedAt is string
+        && data.updatedAt.size() > 0
+        && data.updatedAt.size() < 40
+        && (!('endDay' in data) || (data.endDay is string && data.endDay.size() == 10))
+        && (!('removed' in data) || data.removed == true)
+        && request.resource.size() < 8192;
+    }
+
+    match /users/{userId}/goals/{pairId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isGoal(pairId, request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // Planner ledger shards: `de_en_0` … `de_en_7`, max 1500 word rows each.
+    // words maps word id → [importedAt, learnedAt].
+    function isProgress(docId, data) {
+      return docId.matches('^[a-z]{2}_[a-z]{2}_[0-7]$')
+        && docId[0:2] < docId[3:5]
+        && data.keys().hasOnly(['words', 'updatedAt'])
+        && data.words is map
+        && data.words.size() <= 1500
+        && data.updatedAt is string
+        && data.updatedAt.size() > 0
+        && data.updatedAt.size() < 40
+        && request.resource.size() < 200000;
+    }
+
+    match /users/{userId}/progress/{docId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isProgress(docId, request.resource.data);
       allow delete: if isOwner(userId);
     }
 

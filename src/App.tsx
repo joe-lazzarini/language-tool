@@ -42,14 +42,17 @@ import {
   type OtherPairWords,
 } from "./lib/practiceSetup";
 import {
+  combinePairStat,
   focusHint,
   isNoveltyBias,
   NOVELTY_BIAS_OPTIONS,
   noveltyBiasHint,
+  recordAttempt,
   selectCards,
   weakCount,
 } from "./accuracy/stats";
 import { useAccuracy } from "./accuracy/useAccuracy";
+import { usePlan } from "./plan/usePlan";
 import { applyAdvanceKey, keyTargetKind, releaseAdvanceKey, type AdvanceKeyHold } from "./lib/advanceKey";
 import { isComposingKeyEvent, shouldBlockGradeOrAdvance } from "./lib/ime";
 import { isCorrectAnswer } from "./lib/match";
@@ -803,6 +806,7 @@ export function App() {
   const [editing, setEditing] = useState<CustomWord | null>(null);
   const wordsApi = useCustomWords();
   const accuracy = useAccuracy(wordsApi.account?.uid ?? null);
+  const plan = usePlan(wordsApi.account?.uid ?? null);
 
   useEffect(() => {
     function onHash() {
@@ -1148,7 +1152,18 @@ export function App() {
             from={settings.from}
             to={settings.to}
             onExit={() => setSession(null)}
-            onGraded={(wordId, correct) => accuracy.record(settings.from, settings.to, wordId, correct)}
+            onGraded={(wordId, correct) => {
+              const from = settings.from;
+              const to = settings.to;
+              const now = Date.now();
+              const forward = accuracy.read(from, to);
+              const reverse = accuracy.read(to, from);
+              const before = combinePairStat(forward.get(wordId), reverse.get(wordId));
+              accuracy.record(from, to, wordId, correct);
+              const afterForward = recordAttempt(forward.get(wordId), correct, now);
+              const after = combinePairStat(afterForward, reverse.get(wordId));
+              plan.observeAnswer(from, to, wordId, before, after, now);
+            }}
           />
         )}
         <footer className="foot">
