@@ -90,6 +90,13 @@ function paceText(delta: number): string {
   return `${rounded} behind even pace`;
 }
 
+/** True when the active goal covers fewer than the Mon–Sun week shown in the report. */
+function isPartialGoalWeek(goal: Goal, week: PlanReport["week"]): boolean {
+  if (goal.startDay > week.start) return true;
+  if (goal.endDay && goal.endDay < week.end) return true;
+  return false;
+}
+
 function Meter({
   label,
   done,
@@ -424,6 +431,17 @@ export function GoalPanel({
         </h3>
         {hasWeekTargets ? (
           <>
+            {active && isPartialGoalWeek(active, week) ? (
+              <p className="hint goal-week-prorate">
+                Targets are prorated for a shorter week
+                {active.startDay > week.start
+                  ? ` (goal started ${displayDay(active.startDay)})`
+                  : active.endDay && active.endDay < week.end
+                    ? ` (goal ends ${displayDay(active.endDay)})`
+                    : ""}
+                .
+              </p>
+            ) : null}
             <Meter label="New words added" done={week.added.done} target={week.added.target!} />
             <Meter label="Newly learned" done={week.learned.done} target={week.learned.target!} />
           </>

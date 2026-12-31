@@ -882,6 +882,10 @@ a {
   font-size: 1rem;
 }
 
+.goal-week-prorate {
+  margin: 0 0 0.55rem;
+}
+
 .goal-week-range {
   font-weight: 500;
   color: var(--ink-soft);
