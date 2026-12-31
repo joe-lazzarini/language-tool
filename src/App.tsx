@@ -2,6 +2,7 @@ import { FormEvent, useDeferredValue, useEffect, useMemo, useRef, useState } fro
 import { AccountBar } from "./components/AccountBar";
 import { AddWord } from "./components/AddWord";
 import { AnswerReveal } from "./components/AnswerReveal";
+import { Progress } from "./components/Progress";
 import { SpecialKeys } from "./components/SpecialKeys";
 import { WordList } from "./components/WordList";
 import { customWordsForPair, withCustomEntries, toEntry, type CustomWord } from "./lib/customWords";
@@ -163,6 +164,7 @@ export function Home({
   onStart,
   onAdd,
   onList,
+  onProgress,
   onSentence,
 }: {
   settings: Settings;
@@ -182,6 +184,7 @@ export function Home({
   onStart: () => void;
   onAdd: () => void;
   onList: () => void;
+  onProgress: () => void;
   onSentence: () => void;
 }) {
   const sameLanguage = settings.from === settings.to;
@@ -237,6 +240,9 @@ export function Home({
           </button>
           <button type="button" className="mine-list" onClick={onList}>
             Your words{customCount ? ` (${customCount})` : ""}
+          </button>
+          <button type="button" className="mine-list" onClick={onProgress}>
+            Progress
           </button>
         </div>
 
@@ -775,7 +781,7 @@ export function Session({
   );
 }
 
-type Screen = "home" | "add" | "list" | "sentence";
+type Screen = "home" | "add" | "list" | "progress" | "sentence";
 
 function sentenceHash(): boolean {
   return typeof location !== "undefined" && location.hash === "#sentence";
@@ -1025,6 +1031,7 @@ export function App() {
               setScreen("add");
             }}
             onList={() => setScreen("list")}
+            onProgress={() => setScreen("progress")}
           />
         )}
         {!session && screen === "add" && !pairReady && !error && (
@@ -1069,6 +1076,34 @@ export function App() {
             onQuizMyWords={() => quizMyWords()}
             onBack={() => setScreen("home")}
           />
+        )}
+        {!session && screen === "progress" && (
+          pairReady ? (
+            <Progress
+              key={`progress-${unorderedPairKey}-${accuracy.revision}`}
+              entries={sentenceEntries}
+              from={settings.from}
+              to={settings.to}
+              forward={accuracy.read(settings.from, settings.to)}
+              reverse={accuracy.read(settings.to, settings.from)}
+              onPracticeWeak={() => {
+                const next: Settings = { ...settings, focus: "weak", mode: "quiz", range: "all" };
+                setSettings(next);
+                const band = wordsForRange(
+                  entriesForPair(studyEntries, settings.from, settings.to),
+                  "all",
+                );
+                const forward = accuracy.read(settings.from, settings.to);
+                setSession(
+                  selectCards(band, forward, "weak", next.size, Math.random, selectOptionsFor(next)),
+                );
+                setScreen("home");
+              }}
+              onBack={() => setScreen("home")}
+            />
+          ) : (
+            <p className="lede">Loading the decks…</p>
+          )
         )}
         {!session && screen === "sentence" && (
           <SentenceQuiz

@@ -184,11 +184,11 @@ Accuracy:
 
 - an attempt increments counts, shifts the window, and sets `lastSeenMs`
 - one correct answer is not known; two newest corrects are known; a following miss is not known
-- manual mark is known with zero attempts; unmark removes that
+- a stored legacy `manual: true` does not make a word known; the field still parses and round-trips
 - weak predicate: a miss is weak, four corrects out of four are not, no history is not
 - `selectCards` All matches a shuffle-and-cut; Weak prefers weak ids and fills with unseen; Weak with no history returns the whole pool; Weak with size All returns only weak ids
 - merge keeps the higher counts and the newer window
-- the 1500 cap evicts the oldest unmarked id
+- the 1500 cap evicts the oldest id
 - the debounced writer flushes each dirty direction once
 - `firestore.rules` mentions `accuracy`, the 1500 cap, and the byte cap
 

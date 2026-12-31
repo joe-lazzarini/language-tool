@@ -65,6 +65,7 @@ function renderHome(overrides: Partial<Parameters<typeof Home>[0]> = {}) {
       onStart={() => undefined}
       onAdd={() => undefined}
       onList={() => undefined}
+      onProgress={() => undefined}
       onSentence={() => undefined}
       {...overrides}
     />,
@@ -128,6 +129,19 @@ describe("Home practice source", () => {
     expect(container.querySelector(".primary")?.textContent).toBe("Start study · My words (4)");
     const focusOn = [...container.querySelectorAll(".segment button.on")].map((item) => item.textContent);
     expect(focusOn).toContain("Weak words");
+  });
+
+  it("offers a Progress shortcut beside Your words", () => {
+    const opens: string[] = [];
+    const { container } = renderHome({
+      onProgress: () => opens.push("progress"),
+    });
+    const button = [...container.querySelectorAll("button")].find((item) => item.textContent === "Progress");
+    expect(button).toBeTruthy();
+    act(() => {
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(opens).toEqual(["progress"]);
   });
 
   it("exposes Newer words bias next to study options", () => {
