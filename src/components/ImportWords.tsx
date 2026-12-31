@@ -122,7 +122,8 @@ export function ImportWords({
   }, [draft.text, draft.mode, modeTouched]);
 
   useEffect(() => {
-    if (draft.phase === "running") return;
+    // Summary means the job finished — do not re-persist over clearBulkDraft.
+    if (draft.phase === "running" || draft.phase === "summary") return;
     try {
       writeBulkDraft(draft);
     } catch (err) {

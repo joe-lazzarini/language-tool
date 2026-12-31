@@ -73,6 +73,7 @@ Vitest includes `**/*.{test,spec}.?(c|m)[jt]s?(x)` (`vite.config.ts`). That patt
 - `src/lib/advanceKey.test.ts`
 - `src/lib/bulkCommit.test.ts`
 - `src/lib/bulkDraft.test.ts`
+- `src/lib/bulkImport.plan.test.ts`
 - `src/lib/bulkSave.batch.test.ts`
 - `src/lib/customWords.test.ts`
 - `src/lib/deck.test.ts`

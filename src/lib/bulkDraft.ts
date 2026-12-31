@@ -65,6 +65,8 @@ function parseDraft(value: unknown): BulkImportDraft | null {
     record.phase === "input" || record.phase === "running" || record.phase === "review" || record.phase === "summary"
       ? record.phase
       : "input";
+  // Finished jobs are not resumed — start a fresh paste next visit.
+  if (phase === "summary") return null;
   const edits: Record<string, BulkRowEdit> = {};
   if (record.edits && typeof record.edits === "object") {
     for (const [key, edit] of Object.entries(record.edits)) {
@@ -85,14 +87,7 @@ function parseDraft(value: unknown): BulkImportDraft | null {
     memoryExhausted: Boolean(record.memoryExhausted),
     phase: phase === "running" ? "review" : phase,
     progress: null,
-    summary:
-      record.summary &&
-      typeof record.summary === "object" &&
-      typeof record.summary.added === "number" &&
-      typeof record.summary.duplicates === "number" &&
-      typeof record.summary.incomplete === "number"
-        ? record.summary
-        : null,
+    summary: null,
     updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : new Date().toISOString(),
   };
 }
