@@ -69,6 +69,52 @@ describe("parseLangEntry", () => {
     expect(parsed?.formOfLemma).toBeUndefined();
   });
 
+  it("keeps citation glosses when a later heading is a homograph form-of", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Etymology 1===
+====Adjective====
+# [[brittle]], [[fragile]]
+===Etymology 2===
+====Noun====
+{{pl-head|noun form|kruch|g=m-in}}
+`,
+      "pl",
+    );
+    expect(parsed?.pos).toBe("adjective");
+    expect(parsed?.glosses).toEqual([{ text: "brittle" }, { text: "fragile" }]);
+    expect(parsed?.formOfLemma).toBeUndefined();
+  });
+
+  it("reads nested ## glosses and does not fall through to a later noun sense", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Adjective===
+# {{q|Modern Standard Polish}}
+## [[young]] {{gl|in the early part of life}}
+===Noun===
+# {{lb|pl|colloquial}} [[young boy]]
+`,
+      "pl",
+    );
+    expect(parsed?.pos).toBe("adjective");
+    expect(parsed?.glosses).toEqual([{ text: "young" }]);
+  });
+
+  it("does not treat a definition that mentions plural and of [[shirt]] as a form-of", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Noun===
+# [[dog]]
+===Noun===
+# {{lb|pl|Kielce|in the plural}} sewn-in strips on the shoulders of [[shirt]]s
+`,
+      "pl",
+    );
+    expect(parsed?.glosses).toEqual([{ text: "dog" }]);
+    expect(parsed?.formOfLemma).toBeUndefined();
+  });
+
   it("follows an inflected form back to the lemma", () => {
     expect(parseLangEntry(KOTY, "pl")?.formOfLemma).toBe("kot");
     expect(parseLangEntry(CATS, "en")?.formOfLemma).toBe("cat");

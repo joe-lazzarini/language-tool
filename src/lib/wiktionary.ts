@@ -215,25 +215,58 @@ export function parseAbbreviationExpansion(
   return { candidates, ambiguousWithoutLang: true };
 }
 
-function firstPos(section: string): { pos: string; properNoun: boolean } {
+function headingLevel(line: string): number {
+  const match = /^(={2,6})[^=]/.exec(line) ?? /^(={2,6})\s/.exec(line);
+  return match ? match[1].length : 0;
+}
+
+/**
+ * First part-of-speech block in a language section.
+ * Later homographs (kruchy adjective vs noun-form of kruch; casa noun vs
+ * verb-form of casar) must not override the citation entry.
+ */
+function firstPos(section: string): { pos: string; properNoun: boolean; block: string } {
   // Etymology blocks use === ===, and the part of speech under them is often ==== ====.
   let pos = "";
   let sawProper = false;
   let sawCommon = false;
-  for (const match of section.matchAll(/^={3,4}\s*([^=\n]+?)\s*={3,4}\s*$/gm)) {
+  let blockStart = 0;
+  let blockLevel = 0;
+  let found = false;
+  const headingRe = /^={3,4}\s*([^=\n]+?)\s*={3,4}\s*$/gm;
+  for (const match of section.matchAll(headingRe)) {
     const raw = match[1].trim().toLowerCase();
-    if (raw === "proper noun") {
-      sawProper = true;
-      if (!pos) pos = "noun";
-      continue;
-    }
-    const mapped = POS_MAP[raw];
-    if (mapped) {
-      sawCommon = true;
-      if (!pos) pos = mapped;
+    const isProper = raw === "proper noun";
+    const mapped = isProper ? "noun" : POS_MAP[raw];
+    if (!mapped) continue;
+    if (isProper) sawProper = true;
+    else sawCommon = true;
+    if (!found) {
+      pos = mapped;
+      found = true;
+      blockStart = (match.index ?? 0) + match[0].length;
+      blockLevel = headingLevel(match[0]);
     }
   }
-  return { pos, properNoun: sawProper && !sawCommon };
+
+  let block = section;
+  if (found) {
+    const rest = section.slice(blockStart);
+    let end = rest.length;
+    const nextHeading = /^={2,6}[^=\n]/gm;
+    for (const match of rest.matchAll(nextHeading)) {
+      const level = headingLevel(match[0]);
+      // Stay inside deeper subheads (Declension, Conjugation). Stop at the next
+      // POS / etymology heading of the same or higher level.
+      if (level > 0 && level <= blockLevel) {
+        end = match.index ?? rest.length;
+        break;
+      }
+    }
+    block = rest.slice(0, end);
+  }
+
+  return { pos, properNoun: sawProper && !sawCommon, block };
 }
 
 /**
@@ -342,10 +375,15 @@ function findFormOf(section: string, lang: LangCode): string | undefined {
   }
 
   // 4) Prose “X of [[lemma]]” lines (legacy / incomplete entries).
+  // Only definition lines whose gloss is itself a form-of phrase — never a
+  // sense that merely mentions “plural” and later “of [[shirt]]” (Polish pies).
   const proseRe =
     /\b(?:(?:first|second|third)[\s-]?person|singular|plural|genitive|dative|accusative|nominative|locative|instrumental|vocative|present|past|preterite|imperative|infinitive|masculine|feminine|neuter|comparative|superlative|participle|conjugated|inflected)\b[^.\n]{0,80}?\bof\s+\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]/gi;
-  for (const match of section.matchAll(proseRe)) {
-    push(match[1], "prose");
+  for (const line of section.split("\n")) {
+    if (!isFormOfProseLine(line)) continue;
+    for (const match of line.matchAll(proseRe)) {
+      push(match[1], "prose");
+    }
   }
 
   if (hits.length === 0) return undefined;
@@ -372,18 +410,55 @@ function labelContext(line: string): string | undefined {
   return labels.slice(0, 3).join(", ");
 }
 
+function isDefinitionLine(line: string): boolean {
+  return /^#+\s/.test(line) && !/^#+[:*]/.test(line);
+}
+
+function isFormOfTemplateLine(line: string): boolean {
+  return /\{\{\s*(?:[^}|]+\s+)?(?:plural of|inflection of|infl of|form of|verb form of|noun form of|adj form of|adjective form of|past participle of|participle of|conjugation of|alternative form of|alt form of|alternative spelling of)\|/i.test(
+    line,
+  );
+}
+
+function isFormOfProseLine(line: string): boolean {
+  if (!isDefinitionLine(line)) return false;
+  const stripped = line
+    .replace(/^#+\s*/, "")
+    .replace(/\{\{(?:lb|lbl|label|q|qual|qualifier)\|[^}]+\}\}\s*/gi, "")
+    .trim();
+  return /^(?:(?:first|second|third)[\s-]?person|singular|plural|genitive|dative|accusative|nominative|locative|instrumental|vocative|present|past|preterite|imperfect|imperative|infinitive|masculine|feminine|neuter|comparative|superlative|participle|conjugated|inflected|inflection|form)(?:[\s,/]+(?:(?:first|second|third)[\s-]?person|singular|plural|genitive|dative|accusative|nominative|locative|instrumental|vocative|present|past|preterite|imperfect|imperative|infinitive|masculine|feminine|neuter|comparative|superlative|participle|conjugated|inflected|form))*\s+of\b/i.test(
+    stripped,
+  );
+}
+
+function glossLinksFromLine(line: string): string[] {
+  const wikiLinks = [...line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g)].map((match) =>
+    cleanWikiText(match[2] ?? match[1]),
+  );
+  // Non-English entries sometimes gloss with {{l|en|fragile}} instead of [[fragile]].
+  const templateLinks = [
+    ...line.matchAll(/\{\{(?:l|link|m|mention|ll)\|en\|([^|}]+)/gi),
+  ].map((match) => cleanWikiText(match[1]));
+  return [...wikiLinks, ...templateLinks]
+    .filter((text) => text && !text.includes(":") && text.length <= 48)
+    .map((text) =>
+      new RegExp(`to\\s+(?:\\[\\[${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b|\\{\\{(?:l|link|m|mention)\\|en\\|${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "i").test(
+        line,
+      )
+        ? `to ${text}`
+        : text,
+    );
+}
+
 function firstGloss(section: string): AcceptedAnswer[] {
   for (const line of section.split("\n")) {
-    if (!line.startsWith("# ") || line.startsWith("#:") || line.startsWith("#*")) continue;
-    if (/\{\{(?:plural of|inflection of|infl of|form of)\|/.test(line)) continue;
+    if (!isDefinitionLine(line)) continue;
+    if (isFormOfTemplateLine(line) || isFormOfProseLine(line)) continue;
     const context = labelContext(line);
-    const links = [...line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g)]
-      .map((match) => cleanWikiText(match[2] ?? match[1]))
-      .filter((text) => text && !text.includes(":") && text.length <= 48)
-      .map((text) => (new RegExp(`to\\s+\\[\\[${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(line) ? `to ${text}` : text));
+    const links = glossLinksFromLine(line);
     const unique = dedupeAnswers(links.map((text) => ({ text, context }))).slice(0, 4);
     if (unique.length > 0) return unique;
-    const plain = cleanWikiText(line.replace(/^#\s*/, ""));
+    const plain = cleanWikiText(line.replace(/^#+\s*/, ""));
     if (plain && plain.length <= 40 && !plain.includes("{")) {
       return context ? [{ text: plain, context }] : [{ text: plain }];
     }
@@ -508,9 +583,13 @@ function dedupeAnswers(answers: AcceptedAnswer[]): AcceptedAnswer[] {
 export function parseLangEntry(wikitext: string, lang: LangCode): LangParse | null {
   const section = extractLanguageSection(wikitext, lang);
   if (section == null) return null;
-  const { pos, properNoun } = firstPos(section);
-  const formOfLemma = findFormOf(section, lang);
-  const glosses = formOfLemma ? [] : firstGloss(section);
+  const { pos, properNoun, block } = firstPos(section);
+  // Citation glosses belong to the first POS. A later homograph form-of
+  // (kruchy → kruch, mieć → mieść, casa → casar) must not erase them.
+  const glosses = firstGloss(block);
+  // Form-of only when this POS has no citation gloss. Search the first POS
+  // block so a later homograph cannot rewrite a real lemma.
+  const formOfLemma = glosses.length > 0 ? undefined : findFormOf(block, lang);
   const translations = firstTranslations(section);
   const hasTranslations = Object.values(translations).some((items) => items && items.length > 0);
   if (!pos && !formOfLemma && glosses.length === 0 && !hasTranslations) return null;
