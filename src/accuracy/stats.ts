@@ -4,7 +4,14 @@ import type { NoveltyBias, SessionSize } from "../types";
 export const RECENT_WINDOW = 8;
 export const KNOWN_TAIL = 2;
 export const WEAK_ACCURACY = 0.6;
-export const STAT_CAP = 1500;
+/** In-memory / localStorage cap per direction. Remote Firestore docs stay at 1500 each and shard. */
+export const STAT_CAP = 12000;
+
+/** Max word ids in one Firestore accuracy document (primary or overflow shard). */
+export const REMOTE_DOC_CAP = 1500;
+
+/** Overflow shard suffixes `_1` … `_7` for a direction. */
+export const REMOTE_SHARD_COUNT = 7;
 
 /**
  * Exponent k in weight = 1 / (1 + attempts)^k for All-focus novelty bias.
@@ -50,10 +57,56 @@ export function dirKey(from: string, to: string): string {
   return `${from}_${to}`;
 }
 
+/**
+ * Local / logical direction key only (`en_pl`). Rejects overflow shard ids
+ * (`en_pl_1`) so older clients and localStorage never treat shards as directions.
+ */
 export function parseDirKey(key: string): [string, string] | null {
   const match = /^([a-z]{2})_([a-z]{2})$/.exec(key);
   if (!match || match[1] === match[2]) return null;
   return [match[1], match[2]];
+}
+
+export type RemoteDirRef = {
+  from: string;
+  to: string;
+  /** Primary doc has null; overflow shards are 1…REMOTE_SHARD_COUNT. */
+  shard: number | null;
+  /** Logical direction key without shard suffix. */
+  dir: string;
+};
+
+/**
+ * Primary (`en_pl`) or overflow (`en_pl_3`) remote accuracy document id.
+ * Used only by the remote layer; parseDirKey still rejects suffixed ids.
+ */
+export function parseRemoteDirKey(key: string): RemoteDirRef | null {
+  const match = /^([a-z]{2})_([a-z]{2})(?:_([1-7]))?$/.exec(key);
+  if (!match || match[1] === match[2]) return null;
+  const from = match[1]!;
+  const to = match[2]!;
+  const shard = match[3] ? Number(match[3]) : null;
+  return { from, to, shard, dir: dirKey(from, to) };
+}
+
+/** Stable 1…REMOTE_SHARD_COUNT placement for an id that does not fit in the primary doc. */
+export function remoteOverflowShard(id: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % REMOTE_SHARD_COUNT + 1;
+}
+
+export function remoteDocId(dir: string, shard: number | null): string {
+  return shard == null ? dir : `${dir}_${shard}`;
+}
+
+export function remoteDocIdsForDir(dir: string): string[] {
+  const ids = [dir];
+  for (let shard = 1; shard <= REMOTE_SHARD_COUNT; shard += 1) ids.push(remoteDocId(dir, shard));
+  return ids;
 }
 
 export function toTuple(stat: WordStat): StatTuple {

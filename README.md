@@ -58,6 +58,7 @@ Closed-class function words live in the client. Slot metadata is in `grammar.jso
 Vitest includes `**/*.{test,spec}.?(c|m)[jt]s?(x)` (`vite.config.ts`). That pattern is every test file in the repo. The only suites are:
 
 - `scripts/deploy-firestore-rules.test.mjs`
+- `src/accuracy/remote.test.ts`
 - `src/accuracy/rules.test.ts`
 - `src/accuracy/schedule.test.ts`
 - `src/accuracy/stats.test.ts`
@@ -155,7 +156,7 @@ Firestore stores `pair` as a sorted two-code list (`firestore.rules`). A legacy 
 
 ## Cloud sync (Firebase Spark)
 
-The project does not ship with a Firebase project. Create one, then set six variables on the `github-pages` environment and redeploy. The web config is public in the built JavaScript; `firestore.rules` is what keeps each person’s words and practice private. Practice history lives at `users/{uid}/accuracy/{from}_{to}` (at most 1500 words and 200 KB per direction).
+The project does not ship with a Firebase project. Create one, then set six variables on the `github-pages` environment and redeploy. The web config is public in the built JavaScript; `firestore.rules` is what keeps each person’s words and practice private. Practice history lives at `users/{uid}/accuracy/{from}_{to}` for the primary document (at most 1500 word ids and 200 KB). When a direction grows past that, the client adds overflow shards `{from}_{to}_1` … `_7` (same per-doc caps). Local storage keeps one merged document per direction (up to 12000 ids). Older clients only read and write the unsuffixed primary id.
 
 1. Open the [Firebase console](https://console.firebase.google.com/) and create a project. Google Analytics is optional.
 2. Project settings (gear) → **General** → **Your apps** → **Add app** → **Web** (`</>`). Register the app (nickname `slowka` is fine). You do not need Firebase Hosting. Copy the `firebaseConfig` values.
@@ -272,7 +273,7 @@ English, Polish, and German citation forms still come from the frequency-list bu
 public/data/catalog.json      concept ids, ranks, part of speech
 public/data/langs/<code>.json forms for one language, loaded on demand
 public/data/sentences/        sentence frames, grammar.json slot metadata
-firestore.rules               per-user Firestore rules (words, and accuracy up to 1500 ids)
+firestore.rules               per-user Firestore rules (words, and accuracy primary + shards at 1500 ids each)
 firebase.json                 points the Firebase CLI at those rules
 .env.example                  Vite names for the Firebase web config
 scripts/families.py           merge rules, gender paradigms, backfill

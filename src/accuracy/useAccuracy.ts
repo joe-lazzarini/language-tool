@@ -68,6 +68,7 @@ export function useAccuracy(uid: string | null) {
   useEffect(() => {
     if (!uid) return;
     let cancelled = false;
+    // loadRemoteAccuracy already merges primary + overflow shards into one doc per direction.
     void loadRemoteAccuracy(uid)
       .then((remote) => {
         if (cancelled || uidRef.current !== uid) return;
@@ -78,7 +79,8 @@ export function useAccuracy(uid: string | null) {
           const localDoc = local[key];
           const remoteDoc = remote[key];
           // An empty local document is a deletion. Keep it when it is newer so a
-          // refresh cannot restore words the user just cleared.
+          // refresh cannot restore words the user just cleared. Persist clears every
+          // remote shard for that direction.
           if (localDoc && Object.keys(localDoc.words).length === 0 && (!remoteDoc || localDoc.updatedAt >= remoteDoc.updatedAt)) {
             next[key] = localDoc;
             if (remoteDoc) queueRef.current.schedule(key, localDoc);

@@ -1,6 +1,12 @@
 import { canonicalPair, LANG_CODES, sameLanguagePair, type LangPair } from "./languages";
 import { cloneForm } from "./forms";
-import { duplicateContentKey, formCitation, normalizePos, sameCitation } from "./lemma";
+import {
+  canonicalCitation,
+  duplicateContentKey,
+  formCitation,
+  normalizePos,
+  sameCitation,
+} from "./lemma";
 import { normalizeAnswer } from "./match";
 import type { AcceptedAnswer, CustomWord, Entry, Form, LangCode } from "../types";
 
@@ -232,13 +238,74 @@ export function entrySignature(entry: Entry): string {
   return wordSignature(entry);
 }
 
-/** Drop custom cards that repeat a bundled card so the full deck does not quiz them twice. */
+type BundledOverlapIndex = {
+  /** `${lang}:${answerKey}` → bundled entries that share that language answer key. */
+  byAnswer: Map<string, Entry[]>;
+  /** `${pos}|${lang}:${canonicalCitation}` → bundled entries for soft overlap. */
+  byCitation: Map<string, Entry[]>;
+};
+
+const bundledOverlapCache = new WeakMap<Entry[], BundledOverlapIndex>();
+
+function pushIndex(map: Map<string, Entry[]>, key: string, entry: Entry): void {
+  const list = map.get(key);
+  if (list) list.push(entry);
+  else map.set(key, [entry]);
+}
+
+function bundledOverlapIndex(bundled: Entry[]): BundledOverlapIndex {
+  const cached = bundledOverlapCache.get(bundled);
+  if (cached) return cached;
+  const byAnswer = new Map<string, Entry[]>();
+  const byCitation = new Map<string, Entry[]>();
+  for (const entry of bundled) {
+    const pos = normalizePos(entry.pos ?? "");
+    for (const code of LANG_CODES) {
+      const answers = answerKey(entry.forms[code]);
+      if (answers) pushIndex(byAnswer, `${code}:${answers}`, entry);
+      const citation = formCitation(entry.forms[code]);
+      if (!citation) continue;
+      const folded = canonicalCitation(code, citation);
+      if (folded) pushIndex(byCitation, `${pos}|${code}:${folded}`, entry);
+    }
+  }
+  const index = { byAnswer, byCitation };
+  bundledOverlapCache.set(bundled, index);
+  return index;
+}
+
+function overlapCandidates(index: BundledOverlapIndex, custom: Entry): Set<Entry> {
+  const candidates = new Set<Entry>();
+  const pos = normalizePos(custom.pos ?? "");
+  for (const code of LANG_CODES) {
+    const answers = answerKey(custom.forms[code]);
+    if (answers) {
+      for (const entry of index.byAnswer.get(`${code}:${answers}`) ?? []) candidates.add(entry);
+    }
+    const citation = formCitation(custom.forms[code]);
+    if (!citation) continue;
+    const folded = canonicalCitation(code, citation);
+    if (!folded) continue;
+    for (const entry of index.byCitation.get(`${pos}|${code}:${folded}`) ?? []) candidates.add(entry);
+  }
+  return candidates;
+}
+
+/**
+ * Drop custom cards that repeat a bundled card so the full deck does not quiz them twice.
+ * Uses a WeakMap-cached lookup on the bundled array; predicates stay the source of truth.
+ */
 export function withCustomEntries(bundled: Entry[], custom: Entry[]): Entry[] {
-  const extras = custom.filter(
-    (entry) =>
-      entry.custom &&
-      !bundled.some((item) => repeatsBundled(entry, item) || softRepeatsBundled(entry, item)),
-  );
+  if (custom.length === 0) return bundled;
+  const index = bundledOverlapIndex(bundled);
+  const extras = custom.filter((entry) => {
+    if (!entry.custom) return false;
+    const candidates = overlapCandidates(index, entry);
+    for (const item of candidates) {
+      if (repeatsBundled(entry, item) || softRepeatsBundled(entry, item)) return false;
+    }
+    return true;
+  });
   return [...bundled, ...extras];
 }
 
