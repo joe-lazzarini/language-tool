@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLangEntry, parseTranslationList } from "./wiktionary";
+import { parseLangEntry, parseTranslationList, parseZhSee } from "./wiktionary";
 
 const CAT_TRANSLATIONS = `
 ==English==
@@ -217,5 +217,31 @@ describe("parseLangEntry", () => {
 describe("parseTranslationList extras", () => {
   it("ignores templates that are not translation links", () => {
     expect(parseTranslationList("{{t-needed|pl}} {{trans-top|cat}}")).toEqual([]);
+  });
+});
+
+describe("parseZhSee", () => {
+  it("reads {{zh-see|…}} soft redirects from the Chinese section", () => {
+    expect(
+      parseZhSee("==Chinese==\n===Glyph origin===\n===Definitions===\n{{zh-see|學習}}\n"),
+    ).toBe("學習");
+    expect(parseZhSee("==Chinese==\n===Noun===\n# study\n")).toBeNull();
+  });
+});
+
+describe("proper noun detection", () => {
+  it("flags pages that only have a Proper noun heading", () => {
+    const only = parseLangEntry(
+      "==English==\n===Proper noun===\n# capital of [[England]]\n",
+      "en",
+    );
+    expect(only?.properNoun).toBe(true);
+    expect(only?.pos).toBe("noun");
+
+    const mixed = parseLangEntry(
+      "==English==\n===Noun===\n# a city\n===Proper noun===\n# London\n",
+      "en",
+    );
+    expect(mixed?.properNoun).toBeFalsy();
   });
 });

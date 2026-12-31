@@ -539,5 +539,111 @@ describe("lookupWord multi-language lemma canonicalization", () => {
     expect(draft.lemma).toBeUndefined();
     expect(draft.notes.join(" ")).toMatch(/Wiktionary didn't respond/);
     expect(draft.forms.en?.text).toBe("house");
+    expect(draft.wikiFailed).toBe(true);
+  });
+
+  it("follows {{zh-see|…}} soft redirects for simplified Chinese", async () => {
+    await loadLemmaIndex(async () => ({ version: 1, words: {} }));
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname.includes("mymemory")) {
+        return {
+          ok: true,
+          json: async () => ({
+            responseData: { translatedText: "x" },
+            matches: [{ translation: "x", match: 0.1 }],
+          }),
+        } as Response;
+      }
+      const page = url.searchParams.get("page") || "";
+      calls.push(page);
+      if (page === "学习") {
+        return {
+          ok: true,
+          json: async () => ({
+            parse: {
+              title: "学习",
+              wikitext: {
+                "*": `==Chinese==\n===Definitions===\n{{zh-see|學習}}\n`,
+              },
+            },
+          }),
+        } as Response;
+      }
+      if (page === "學習") {
+        return {
+          ok: true,
+          json: async () => ({
+            parse: {
+              title: "學習",
+              wikitext: {
+                "*": `==Chinese==\n===Verb===\n# to [[learn]]; to [[study]]\n\n====Translations====\n{{trans-top|to learn}}\n* English: {{t+|en|learn}}, {{t+|en|study}}\n* Polish: {{t+|pl|uczyć się}}\n{{trans-bottom}}\n`,
+              },
+            },
+          }),
+        } as Response;
+      }
+      return { ok: true, json: async () => ({ error: { code: "missingtitle" } }) } as Response;
+    }) as typeof fetch;
+
+    const draft = await lookupWord("学习", "zh", [], fetchImpl, ["zh", "en"]);
+    expect(calls).toContain("学习");
+    expect(calls).toContain("學習");
+    expect(draft.forms.zh?.text).toBe("學習");
+    expect(draft.forms.en?.accepted.some((item) => /learn|study/i.test(item.text))).toBe(true);
+    expect(draft.recognized).toBe(true);
+  });
+
+  it("reads translations from the English lemma page when /translations is missing", async () => {
+    await loadLemmaIndex(async () => ({ version: 1, words: {} }));
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname.includes("mymemory")) {
+        return {
+          ok: true,
+          json: async () => ({
+            responseData: { translatedText: "Hund" },
+            matches: [{ translation: "Hund", match: 1 }],
+          }),
+        } as Response;
+      }
+      const page = url.searchParams.get("page") || "";
+      calls.push(page);
+      if (page === "pies") {
+        return {
+          ok: true,
+          json: async () => ({
+            parse: {
+              title: "pies",
+              wikitext: {
+                "*": `==Polish==\n===Noun===\n# [[dog]]\n`,
+              },
+            },
+          }),
+        } as Response;
+      }
+      if (page === "dog") {
+        return {
+          ok: true,
+          json: async () => ({
+            parse: {
+              title: "dog",
+              wikitext: {
+                "*": `==English==\n===Noun===\n# canine\n\n====Translations====\n{{trans-top|canine}}\n* German: {{t+|de|Hund|m}}\n* Polish: {{t+|pl|pies}}\n{{trans-bottom}}\n`,
+              },
+            },
+          }),
+        } as Response;
+      }
+      // No dog/translations subpage.
+      return { ok: true, json: async () => ({ error: { code: "missingtitle" } }) } as Response;
+    }) as typeof fetch;
+
+    const draft = await lookupWord("pies", "pl", [], fetchImpl, ["pl", "de"]);
+    expect(calls).toContain("dog");
+    expect(draft.forms.de?.accepted[0]?.text).toBe("Hund");
+    expect(draft.fromMemory).toBeFalsy();
   });
 });
