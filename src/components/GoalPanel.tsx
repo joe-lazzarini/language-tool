@@ -90,8 +90,9 @@ function paceText(delta: number): string {
   return `${rounded} behind even pace`;
 }
 
-/** True when the active goal covers fewer than the Mon–Sun week shown in the report. */
+/** True when a total-by-date goal covers fewer than the Mon–Sun week shown. Weekly goals stay fixed. */
 function isPartialGoalWeek(goal: Goal, week: PlanReport["week"]): boolean {
+  if (goal.kind !== "total") return false;
   if (goal.startDay > week.start) return true;
   if (goal.endDay && goal.endDay < week.end) return true;
   return false;

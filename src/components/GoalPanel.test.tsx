@@ -306,6 +306,36 @@ describe("GoalPanel", () => {
     expect(container.textContent).toContain("New words added 0 / 110");
   });
 
+  it("does not claim weekly-goal targets are prorated for a mid-week start", () => {
+    const partialNow = new Date(2026, 11, 31, 12);
+    const goal = createGoal(
+      { kind: "weekly", target: 20, startDay: "2026-12-31" },
+      "2026-12-31T00:00:00.000Z",
+      partialNow,
+    )!;
+    const report = buildPlanReport({
+      goal,
+      pairWords: [],
+      deckEntries: [],
+      ledger: undefined,
+      forward: new Map(),
+      reverse: new Map(),
+      now: partialNow,
+    });
+    expect(report.week.learned.target).toBe(20);
+    const { container } = mount(
+      <GoalPanel
+        goal={goal}
+        report={report}
+        onSetGoal={() => null}
+        onRemoveGoal={() => undefined}
+        now={partialNow}
+      />,
+    );
+    expect(container.textContent).not.toMatch(/prorated for a shorter week/i);
+    expect(container.textContent).toContain("New words added 0 / 20");
+  });
+
   it("shows weekly overall progress against expectedSoFar", () => {
     const goal = createGoal(
       { kind: "weekly", target: 20, startDay: "2026-06-01" },
