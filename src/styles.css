@@ -1324,6 +1324,14 @@ button.linkish {
   gap: 8px;
 }
 
+.import-answers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
 .import-pager {
   align-items: center;
 }
