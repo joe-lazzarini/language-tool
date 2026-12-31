@@ -74,8 +74,8 @@ export function useCustomWords() {
               chain = chain
                 .then(async () => {
                   if (cancelled || accountRef.current?.uid !== uid) return;
-                  for (const id of plan.removeRemoteIds) await api.removeWord(uid, id);
-                  for (const word of plan.upload) await api.writeWord(uid, word);
+                  if (plan.removeRemoteIds.length > 0) await api.removeWords(uid, plan.removeRemoteIds);
+                  if (plan.upload.length > 0) await api.writeWords(uid, plan.upload);
                   const current = readWordStore();
                   writeWordStore({
                     words: current.words,
@@ -137,12 +137,19 @@ export function useCustomWords() {
     await api.signOut();
   }
 
-  async function saveWord(word: CustomWord) {
-    const stored = toFirestoreWord(word);
+  async function saveWords(words: CustomWord[]) {
+    if (words.length === 0) return;
     const store = readWordStore();
+    let nextWords = store.words;
+    let tombstones = store.tombstones;
+    const stored = words.map(toFirestoreWord);
+    for (const word of stored) {
+      nextWords = upsertWord(nextWords, word);
+      tombstones = tombstones.filter((id) => id !== word.id);
+    }
     writeWordStore({
-      words: upsertWord(store.words, stored),
-      tombstones: store.tombstones.filter((id) => id !== stored.id),
+      words: nextWords,
+      tombstones,
       accountRevision: store.accountRevision,
     });
     setWords(readWordStore().words);
@@ -151,10 +158,14 @@ export function useCustomWords() {
     try {
       const api = await loadFirebase();
       if (!api) return;
-      await api.writeWord(uid, stored);
+      await api.writeWords(uid, stored);
     } catch {
       setError("Saved on this device. It will sync to your account the next time sign-in works.");
     }
+  }
+
+  async function saveWord(word: CustomWord) {
+    await saveWords([word]);
   }
 
   async function deleteWord(id: string) {
@@ -193,6 +204,7 @@ export function useCustomWords() {
     signIn,
     signOut,
     saveWord,
+    saveWords,
     deleteWord,
   };
 }

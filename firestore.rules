@@ -51,11 +51,44 @@ service cloud.firestore {
         && data.updatedAt.size() < 40;
     }
 
+    // Legacy one-doc-per-word path. Kept so migration (and a briefly-outdated
+    // client) can still read/write until packs absorb the docs.
     match /users/{userId}/words/{wordId} {
       allow read: if isOwner(userId);
       allow create, update: if isOwner(userId)
         && wordId == request.resource.data.id
         && isWord(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // Packed custom words: users/{uid}/wordPacks/{0..N} plus a meta doc.
+    // words is a map of word id → word payload. Cap keys and bytes so a pack
+    // stays well under the 1 MiB document limit (see DEFAULT_SHARD_COUNT = 16).
+    function isWordPackMeta(data) {
+      return data.keys().hasOnly(['shardCount', 'schemaVersion'])
+        && data.shardCount is int
+        && data.shardCount >= 1
+        && data.shardCount <= 256
+        && data.schemaVersion is int
+        && data.schemaVersion == 1;
+    }
+
+    function isWordPack(data) {
+      return data.keys().hasOnly(['words', 'updatedAt'])
+        && data.words is map
+        && data.words.size() <= 500
+        && data.updatedAt is string
+        && data.updatedAt.size() > 0
+        && data.updatedAt.size() < 40
+        && request.resource.size() < 900000;
+    }
+
+    match /users/{userId}/wordPacks/{packId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && (
+        (packId == 'meta' && isWordPackMeta(request.resource.data))
+        || (packId.matches('^[0-9]+$') && isWordPack(request.resource.data))
+      );
       allow delete: if isOwner(userId);
     }
 
