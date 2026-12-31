@@ -177,4 +177,44 @@ describe("coalesce and round trip", () => {
     const local = statsToDoc(stats, STAMP);
     expect(Object.keys(local.words)).toHaveLength(5000);
   });
+
+  it("packs STAT_CAP ids without exceeding REMOTE_DOC_CAP on any shard", () => {
+    const ids = allIds(STAT_CAP, "cap");
+    const planned = planRemoteAccuracyWrites("fr_en", doc(ids), {});
+    const raw: Record<string, AccuracyDoc> = { ...planned.writes };
+    for (const body of Object.values(raw)) {
+      expect(Object.keys(body.words).length).toBeLessThanOrEqual(REMOTE_DOC_CAP);
+    }
+    expect(docToStats(coalesceRemoteAccuracyStore(raw).fr_en).size).toBe(STAT_CAP);
+  });
+
+  it("falls back to the next overflow shard when the preferred hash shard is full", () => {
+    const probeId = "brand-fallback";
+    const preferred = remoteOverflowShard(probeId);
+    const existing: Record<string, AccuracyDoc> = {
+      fr_en: doc(allIds(REMOTE_DOC_CAP, "primary")),
+    };
+    for (let shard = 1; shard <= REMOTE_SHARD_COUNT; shard += 1) {
+      existing[`fr_en_${shard}`] = doc(allIds(REMOTE_DOC_CAP, `s${shard}`));
+    }
+    // One free slot on the shard after the preferred hash target.
+    const fallbackShard = (preferred % REMOTE_SHARD_COUNT) + 1;
+    const fallbackId = `fr_en_${fallbackShard}`;
+    const kept = Object.keys(existing[fallbackId]!.words).slice(0, REMOTE_DOC_CAP - 1);
+    existing[fallbackId] = doc(kept);
+
+    const keepIds = [
+      ...Object.keys(existing.fr_en!.words),
+      ...Array.from({ length: REMOTE_SHARD_COUNT }, (_, i) =>
+        Object.keys(existing[`fr_en_${i + 1}`]!.words),
+      ).flat(),
+      probeId,
+    ];
+    const plan = planRemoteAccuracyWrites("fr_en", doc(keepIds), existing);
+    expect(plan.writes[fallbackId]?.words[probeId]).toEqual(TUPLE);
+    expect(plan.writes[`fr_en_${preferred}`]?.words[probeId]).toBeUndefined();
+    for (const body of Object.values(plan.writes)) {
+      expect(Object.keys(body.words).length).toBeLessThanOrEqual(REMOTE_DOC_CAP);
+    }
+  });
 });

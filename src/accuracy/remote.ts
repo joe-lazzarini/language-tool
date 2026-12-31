@@ -35,11 +35,31 @@ export type RemoteAccuracyPlan = {
 };
 
 /**
+ * Pick an overflow shard doc id with room under REMOTE_DOC_CAP.
+ * Prefers `1 + hash(id) % 7`, then walks `_1`…`_7` so hash skew never
+ * exceeds the Firestore per-doc word cap.
+ */
+function overflowDocWithRoom(
+  dir: string,
+  id: string,
+  buckets: Record<string, Record<string, AccuracyDoc["words"][string]>>,
+): string | null {
+  const preferred = remoteOverflowShard(id);
+  for (let offset = 0; offset < 7; offset += 1) {
+    const shard = ((preferred - 1 + offset) % 7) + 1;
+    const docId = `${dir}_${shard}`;
+    if (Object.keys(buckets[docId]!).length < REMOTE_DOC_CAP) return docId;
+  }
+  return null;
+}
+
+/**
  * Sticky remote placement: ids already on the primary stay there; ids already
  * on a shard stay on that shard; brand-new ids fill the primary up to
- * REMOTE_DOC_CAP, then overflow to shard `1 + hash(id) % 7`. Never moves an id
- * from one remote doc to another. Duplicates across existing docs are kept on
- * every doc that already held them when the id is still present.
+ * REMOTE_DOC_CAP, then overflow to shard `1 + hash(id) % 7` (falling back to
+ * the next shard with room so no doc exceeds REMOTE_DOC_CAP). Never moves an
+ * id from one remote doc to another. Duplicates across existing docs are kept
+ * on every doc that already held them when the id is still present.
  */
 export function planRemoteAccuracyWrites(
   dir: string,
@@ -97,10 +117,11 @@ export function planRemoteAccuracyWrites(
   for (const id of remaining) {
     if (Object.keys(buckets[dir]!).length < REMOTE_DOC_CAP) {
       buckets[dir]![id] = next.words[id]!;
-    } else {
-      const shardDoc = `${dir}_${remoteOverflowShard(id)}`;
-      buckets[shardDoc]![id] = next.words[id]!;
+      continue;
     }
+    const shardDoc = overflowDocWithRoom(dir, id, buckets);
+    if (!shardDoc) continue; // all remote slots full (e.g. sticky duplicates wasted capacity)
+    buckets[shardDoc]![id] = next.words[id]!;
   }
 
   const writes: Record<string, AccuracyDoc> = {};
