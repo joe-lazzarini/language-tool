@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { markPairManual, recordAttempt, type WordStat } from "../accuracy/stats";
+import { recordAttempt, type WordStat } from "../accuracy/stats";
 import type { Entry } from "../types";
 import { sentenceRows } from "./rows";
 import type { GrammarFile } from "./types";
@@ -52,17 +52,27 @@ describe("sentenceRows pair-level known", () => {
     expect(rows[0]).toMatchObject({
       id: "pl-alfabet",
       pairKnown: true,
-      pairManual: false,
       eligible: true,
     });
     expect(rows[0]).not.toHaveProperty("promptKnown");
     expect(rows[0]).not.toHaveProperty("answerKnown");
+    expect(rows[0]).not.toHaveProperty("pairManual");
   });
 
-  it("treats a manual mark on either side as pairManual via OR", () => {
-    const marked = markPairManual(new Map(), new Map(), "pl-alfabet", true, 5);
-    const rows = sentenceRows([alfabet], grammar, "en", "pl", marked.reverse, marked.forward);
-    expect(rows[0]).toMatchObject({ pairKnown: true, pairManual: true, eligible: true });
+  it("ignores a stored manual flag when deciding pairKnown", () => {
+    const manualOnly: WordStat = {
+      correct: 0,
+      attempts: 0,
+      lastSeen: 5,
+      windowBits: 0,
+      windowLen: 0,
+      manual: true,
+    };
+    const forward = new Map<string, WordStat>([["pl-alfabet", manualOnly]]);
+    const reverse = new Map<string, WordStat>([["pl-alfabet", { ...manualOnly, lastSeen: 6 }]]);
+    const rows = sentenceRows([alfabet], grammar, "en", "pl", reverse, forward);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ pairKnown: false, eligible: false });
   });
 
   it("lists custom words even while still Learning", () => {
@@ -71,7 +81,6 @@ describe("sentenceRows pair-level known", () => {
     expect(rows[0]).toMatchObject({
       id: "custom-cat",
       pairKnown: false,
-      pairManual: false,
       eligible: false,
     });
   });
@@ -81,7 +90,7 @@ describe("sentenceRows pair-level known", () => {
     expect(rows).toEqual([]);
   });
 
-  it("keeps practiced-but-not-pair-known rows so Mark known can recover them", () => {
+  it("keeps practiced-but-not-pair-known rows so Learning status stays visible", () => {
     const solidSide = new Map<string, WordStat>([["pl-alfabet", solid()]]);
     const missedSide = new Map<string, WordStat>([
       ["pl-alfabet", recordAttempt(solid(10), false, 20)],
@@ -91,7 +100,6 @@ describe("sentenceRows pair-level known", () => {
     expect(rows[0]).toMatchObject({
       id: "pl-alfabet",
       pairKnown: false,
-      pairManual: false,
       eligible: false,
     });
   });

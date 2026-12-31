@@ -61,6 +61,7 @@ service cloud.firestore {
 
     // One document per ordered direction (en_pl = English prompt, Polish answer).
     // words is a map of word id → [correct, attempts, lastSeenMs, windowBits, windowLen, manual].
+    // The sixth field is legacy (manual known); clients still accept it for sync.
     // The byte cap and the 1500-key cap are what keep a document small; rules cannot
     // walk every map value.
     function isAccuracy(dirId, data) {

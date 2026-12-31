@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { recordAttempt, withManual, type WordStat } from "../accuracy/stats";
+import { recordAttempt, type WordStat } from "../accuracy/stats";
 import { LANG_CODES, type LangCode } from "../lib/languages";
 import type { Entry } from "../types";
 import {
@@ -295,11 +295,11 @@ describe("grammar-aware grading", () => {
   });
 });
 
-describe("manual known custom word", () => {
-  it("still unlocks with withManual", () => {
+describe("practice-known custom word", () => {
+  it("unlocks after two correct answers", () => {
     const deck = studyDeck();
     const stats = allKnown(deck.map((e) => e.id));
-    stats.set("custom-cat", withManual(undefined, true, 1)!);
+    stats.set("custom-cat", recordAttempt(recordAttempt(undefined, true, 1), true, 2));
     const index = buildVocabIndex(deck, grammar, "en", "pl", stats, stats);
     const basic = enumerateBasicClauses(index, "en", "pl", 0);
     expect(basic.some((s) => s.wordIds.includes("custom-cat"))).toBe(true);

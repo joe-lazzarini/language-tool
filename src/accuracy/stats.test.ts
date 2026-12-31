@@ -9,11 +9,9 @@ import {
   fromTuple,
   isKnown,
   isKnownPair,
-  isManualPair,
   isNoveltyBias,
   isWeak,
   knownIdSet,
-  markPairManual,
   mergeStat,
   noveltyWeight,
   pairAttempts,
@@ -26,10 +24,21 @@ import {
   toTuple,
   weightedSampleWithoutReplacement,
   windowAccuracy,
-  withManual,
   type WordStat,
 } from "./stats";
 import { parseAccuracyDoc, parseAccuracyStore } from "./storage";
+
+/** Legacy stored shape: manual=1 with no practice answers. */
+function legacyManual(now = 1): WordStat {
+  return {
+    correct: 0,
+    attempts: 0,
+    lastSeen: now,
+    windowBits: 0,
+    windowLen: 0,
+    manual: true,
+  };
+}
 
 /** Deterministic RNG in [0, 1). */
 function seededRng(seed: number): () => number {
@@ -63,22 +72,19 @@ describe("recordAttempt", () => {
 });
 
 describe("isKnown", () => {
-  it("needs the two newest answers correct, or a manual mark", () => {
+  it("needs the two newest answers correct", () => {
     const once = recordAttempt(undefined, true, 1);
     expect(isKnown(once)).toBe(false);
     const twice = recordAttempt(once, true, 2);
     expect(isKnown(twice)).toBe(true);
     expect(isKnown(recordAttempt(twice, false, 3))).toBe(false);
-    const marked = withManual(undefined, true, 4);
-    expect(marked && isKnown(marked)).toBe(true);
-    expect(marked?.attempts).toBe(0);
-    expect(withManual(marked ?? undefined, false, 5)).toBeNull();
   });
 
-  it("keeps a manual mark when a later answer is wrong", () => {
-    const marked = withManual(undefined, true, 1)!;
-    const missedAfter = recordAttempt(marked, false, 2);
-    expect(isKnown(missedAfter)).toBe(true);
+  it("ignores a stored legacy manual flag", () => {
+    expect(isKnown(legacyManual())).toBe(false);
+    const missedAfter = recordAttempt(legacyManual(), false, 2);
+    expect(isKnown(missedAfter)).toBe(false);
+    expect(missedAfter.manual).toBe(true);
     expect(missedAfter.attempts).toBe(1);
   });
 
@@ -86,6 +92,7 @@ describe("isKnown", () => {
     const stats = new Map<string, WordStat>([
       ["pl-103", recordAttempt(recordAttempt(undefined, true, 1), true, 2)],
       ["pl-1", recordAttempt(undefined, true, 3)],
+      ["legacy", legacyManual()],
     ]);
     expect([...knownIdSet(stats)]).toEqual(["pl-103"]);
   });
@@ -118,11 +125,9 @@ describe("combinePairStat / isKnownPair / summarizePairKnown", () => {
     expect(isKnownPair(older, newer)).toBe(true);
   });
 
-  it("ORs manual marks and keeps pairs independent via separate direction maps", () => {
-    expect(isKnownPair(withManual(undefined, true, 1)!, undefined)).toBe(true);
+  it("keeps pairs independent via separate direction maps", () => {
+    expect(isKnownPair(legacyManual(), undefined)).toBe(false);
     expect(isKnownPair(solid(), solid(10))).toBe(true);
-    expect(isManualPair(withManual(undefined, true, 1)!, undefined)).toBe(true);
-    expect(isManualPair(solid(), undefined)).toBe(false);
 
     const enPlForward = new Map<string, WordStat>([["cat", solid()]]);
     const enPlReverse = new Map<string, WordStat>();
@@ -136,37 +141,13 @@ describe("combinePairStat / isKnownPair / summarizePairKnown", () => {
     expect(summarizePairKnown(["cat", "dog"], enDeForward, enDeReverse)).toEqual({ known: 0 });
   });
 
-  it("marks and unmarks manual known on both direction docs", () => {
-    const empty = new Map<string, WordStat>();
-    const marked = markPairManual(empty, empty, "cat", true, 10);
-    expect(marked.forward.get("cat")?.manual).toBe(true);
-    expect(marked.reverse.get("cat")?.manual).toBe(true);
-    expect(isKnownPair(marked.forward.get("cat"), marked.reverse.get("cat"))).toBe(true);
-    expect(isManualPair(marked.forward.get("cat"), marked.reverse.get("cat"))).toBe(true);
-
-    // One-sided leftover manual still counts as pair-manual via OR until both clear.
-    const oneSide = new Map<string, WordStat>([["cat", withManual(undefined, true, 1)!]]);
-    expect(isManualPair(oneSide.get("cat"), undefined)).toBe(true);
-
-    const cleared = markPairManual(oneSide, empty, "cat", false, 20);
-    expect(cleared.forward.get("cat")).toBeUndefined();
-    expect(cleared.reverse.get("cat")).toBeUndefined();
-    expect(isManualPair(cleared.forward.get("cat"), cleared.reverse.get("cat"))).toBe(false);
-    expect(isKnownPair(cleared.forward.get("cat"), cleared.reverse.get("cat"))).toBe(false);
-
-    // Unmark keeps attempt history but clears the flag on both sides.
-    const practiced = markPairManual(
-      new Map([["dog", once(1)]]),
-      new Map([["dog", once(2)]]),
-      "dog",
-      true,
-      30,
-    );
-    const unmarked = markPairManual(practiced.forward, practiced.reverse, "dog", false, 40);
-    expect(unmarked.forward.get("dog")?.manual).toBe(false);
-    expect(unmarked.reverse.get("dog")?.manual).toBe(false);
-    expect(unmarked.forward.get("dog")?.attempts).toBe(1);
-    expect(unmarked.reverse.get("dog")?.attempts).toBe(1);
+  it("does not count a stored manual flag toward isKnownPair", () => {
+    const forward = new Map<string, WordStat>([["cat", legacyManual(10)]]);
+    const reverse = new Map<string, WordStat>([["cat", legacyManual(11)]]);
+    expect(isKnownPair(forward.get("cat"), reverse.get("cat"))).toBe(false);
+    expect(isKnownPair(forward.get("cat"), undefined)).toBe(false);
+    expect(combinePairStat(forward.get("cat"), reverse.get("cat"))?.manual).toBe(false);
+    expect(summarizePairKnown(["cat"], forward, reverse)).toEqual({ known: 0 });
   });
 
   it("counts combined known words from existing per-direction docs", () => {
@@ -217,7 +198,7 @@ describe("combinePairStat / isKnownPair / summarizePairKnown", () => {
 describe("isWeak", () => {
   it("treats a miss as weak and a clean record as solid", () => {
     expect(isWeak(undefined)).toBe(false);
-    expect(isWeak(withManual(undefined, true, 1) ?? undefined)).toBe(false);
+    expect(isWeak(legacyManual())).toBe(false);
     expect(isWeak(missed())).toBe(true);
     let solid = recordAttempt(undefined, true, 1);
     solid = recordAttempt(solid, true, 2);
@@ -416,7 +397,7 @@ describe("novelty weighting", () => {
 
 describe("mergeStat", () => {
   it("keeps the higher counts and the newer window", () => {
-    const older = recordAttempt(withManual(undefined, true, 1)!, true, 5);
+    const older = recordAttempt(legacyManual(), true, 5);
     const newer = recordAttempt(recordAttempt(undefined, false, 8), false, 9);
     const merged = mergeStat(older, newer);
     expect(merged.correct).toBe(Math.max(older.correct, newer.correct));
@@ -428,10 +409,10 @@ describe("mergeStat", () => {
 });
 
 describe("cap", () => {
-  it("drops the oldest unmarked word when a direction is full", () => {
+  it("drops the oldest word when a direction is full", () => {
     let stats = new Map<string, WordStat>();
     for (let i = 0; i < STAT_CAP - 1; i += 1) {
-      stats = putStat(stats, `m-${i}`, withManual(undefined, true, 100 + i)!);
+      stats = putStat(stats, `m-${i}`, missed(100 + i));
     }
     stats = putStat(stats, "old", missed(1));
     expect(stats.size).toBe(STAT_CAP);
@@ -454,6 +435,13 @@ describe("tuple storage", () => {
     expect(Object.keys(store)).toEqual(["en_pl"]);
     expect(parseAccuracyDoc("en_pl", doc)?.words["pl-103"]).toEqual(toTuple(stat));
     expect(parseAccuracyDoc("english_polish", doc)).toBeNull();
+  });
+
+  it("still parses a legacy manual field without treating it as known", () => {
+    const parsed = fromTuple([0, 0, 10, 0, 0, 1]);
+    expect(parsed).toEqual(legacyManual(10));
+    expect(isKnown(parsed ?? undefined)).toBe(false);
+    expect(toTuple(parsed!)).toEqual([0, 0, 10, 0, 0, 1]);
   });
 
   it("raises attempts to at least the correct count", () => {

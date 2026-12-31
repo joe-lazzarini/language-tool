@@ -1112,7 +1112,6 @@ export function App() {
             studyEntries={sentenceEntries}
             revision={accuracy.revision}
             read={accuracy.read}
-            onToggleManual={accuracy.toggleManual}
             onExit={closeSentence}
           />
         )}

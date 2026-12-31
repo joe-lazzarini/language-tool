@@ -1,4 +1,4 @@
-import { isKnownPair, isManualPair, type WordStat } from "../accuracy/stats";
+import { isKnownPair, type WordStat } from "../accuracy/stats";
 import type { LangCode } from "../lib/languages";
 import type { Entry } from "../types";
 import { slotLabel } from "./generate";
@@ -12,8 +12,6 @@ export type SentenceWordRow = {
   answer: string;
   /** Known for the unordered language pair (combined A↔B score). */
   pairKnown: boolean;
-  /** Manual mark on either direction (OR via combinePairStat). */
-  pairManual: boolean;
   eligible: boolean;
 };
 
@@ -52,8 +50,7 @@ export function sentenceRows(
     const reverse = promptStats.get(entry.id);
     const pairKnown = isKnownPair(forward, reverse);
     // Lobby lists words you have practiced or added — not the entire deck.
-    // Keep practiced-but-not-pair-known rows (e.g. solid one way + miss the other)
-    // so Mark known can still recover them at pair level.
+    // Keep practiced-but-not-pair-known rows so Learning status stays visible.
     if (!entry.custom && !pairKnown && !forward && !reverse) continue;
     const display = displaySlot(entry, grammar, promptLang, answerLang);
     if (!display) continue;
@@ -63,7 +60,6 @@ export function sentenceRows(
       prompt: slotLabel(display, "prompt"),
       answer: slotLabel(display, "answer"),
       pairKnown,
-      pairManual: isManualPair(forward, reverse),
       eligible: isEligiblePair(reverse, forward),
     });
   }

@@ -6,7 +6,6 @@ import { readAccuracyStore, writeAccuracyStore, type AccuracyStore } from "./sto
 import {
   dirKey,
   docToStats,
-  markPairManual,
   mergeStats,
   putStat,
   recordAttempt,
@@ -128,15 +127,5 @@ export function useAccuracy(uid: string | null) {
     commit(from, to, putStat(current, wordId, recordAttempt(current.get(wordId), correct, Date.now())));
   }
 
-  function toggleManual(from: LangCode, to: LangCode, wordId: string, manual: boolean) {
-    if (!wordId || from === to) return;
-    const now = Date.now();
-    const forward = docToStats(storeRef.current[dirKey(from, to)]);
-    const reverse = docToStats(storeRef.current[dirKey(to, from)]);
-    const next = markPairManual(forward, reverse, wordId, manual, now);
-    commit(from, to, next.forward);
-    commit(to, from, next.reverse);
-  }
-
-  return { read, record, toggleManual, revision, error };
+  return { read, record, revision, error };
 }

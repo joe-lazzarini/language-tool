@@ -29,10 +29,16 @@ export type WordStat = {
   lastSeen: number;
   windowBits: number;
   windowLen: number;
+  /** Legacy field; parsed for sync but ignored by isKnown. */
   manual: boolean;
 };
 
-/** Compact on-disk shape: [correct, attempts, lastSeenMs, windowBits, windowLen, manual]. */
+/**
+ * Compact on-disk shape: [correct, attempts, lastSeenMs, windowBits, windowLen, manual].
+ * The sixth field is a legacy manual-known flag. Older clients wrote 1 when the user
+ * marked a word known; this client still parses and round-trips it for sync, but
+ * never sets it and never counts it toward known.
+ */
 export type StatTuple = [number, number, number, number, number, number];
 
 export type AccuracyDoc = {
@@ -95,49 +101,18 @@ export function recordAttempt(stat: WordStat | undefined, correct: boolean, now:
   };
 }
 
-/** Null deletes a row that has no attempts and is not marked. */
-export function withManual(stat: WordStat | undefined, manual: boolean, now: number): WordStat | null {
-  if (!manual && (!stat || stat.attempts === 0)) return null;
-  const prev = stat ?? {
-    correct: 0,
-    attempts: 0,
-    lastSeen: now,
-    windowBits: 0,
-    windowLen: 0,
-    manual: false,
-  };
-  return { ...prev, manual, lastSeen: now };
-}
-
-/**
- * Write the manual known flag to both direction maps for an unordered pair.
- * Marking sets both docs; unmarking clears both (combinePairStat ORs manual).
- */
-export function markPairManual(
-  forward: ReadonlyMap<string, WordStat>,
-  reverse: ReadonlyMap<string, WordStat>,
-  wordId: string,
-  manual: boolean,
-  now: number,
-): { forward: Map<string, WordStat>; reverse: Map<string, WordStat> } {
-  return {
-    forward: putStat(forward, wordId, withManual(forward.get(wordId), manual, now)),
-    reverse: putStat(reverse, wordId, withManual(reverse.get(wordId), manual, now)),
-  };
-}
-
 export function isKnown(stat: WordStat | undefined): boolean {
   if (!stat) return false;
-  if (stat.manual) return true;
+  // Legacy `manual` is ignored — known comes only from recent answers.
   return stat.windowLen >= KNOWN_TAIL && (stat.windowBits & 0b11) === 0b11;
 }
 
 /**
  * Read-time merge of A→B and B→A stats for sentence quiz. Storage stays on
  * per-direction docs (`accuracy/{from}_{to}`); this does not write or migrate.
- * Sums lifetime counts, ORs manual marks, and concatenates recent windows
- * oldest→newest by lastSeen (capped at RECENT_WINDOW) so known/weak thresholds
- * apply to one combined score for the unordered pair.
+ * Sums lifetime counts and concatenates recent windows oldest→newest by
+ * lastSeen (capped at RECENT_WINDOW) so known/weak thresholds apply to one
+ * combined score for the unordered pair. Legacy manual flags are ignored.
  */
 export function combinePairStat(
   a: WordStat | undefined,
@@ -166,7 +141,7 @@ export function combinePairStat(
     lastSeen: Math.max(a.lastSeen, b.lastSeen),
     windowBits,
     windowLen: recent.length,
-    manual: a.manual || b.manual,
+    manual: false,
   };
 }
 
@@ -179,14 +154,6 @@ export function isKnownPair(
   reverse: WordStat | undefined,
 ): boolean {
   return isKnown(combinePairStat(forward, reverse));
-}
-
-/** True when either direction doc carries a manual known mark (OR via combinePairStat). */
-export function isManualPair(
-  forward: WordStat | undefined,
-  reverse: WordStat | undefined,
-): boolean {
-  return Boolean(combinePairStat(forward, reverse)?.manual);
 }
 
 export type PairKnownSummary = {
@@ -294,15 +261,7 @@ function evict(stats: Map<string, WordStat>): void {
   while (stats.size > STAT_CAP) {
     let dropId: string | null = null;
     let dropSeen = Number.POSITIVE_INFINITY;
-    let unmarked = false;
-    for (const stat of stats.values()) {
-      if (!stat.manual) {
-        unmarked = true;
-        break;
-      }
-    }
     for (const [id, stat] of stats) {
-      if (unmarked && stat.manual) continue;
       if (stat.lastSeen < dropSeen) {
         dropSeen = stat.lastSeen;
         dropId = id;

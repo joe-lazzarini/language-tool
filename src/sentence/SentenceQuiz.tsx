@@ -37,12 +37,10 @@ function WordGroups({
   from,
   to,
   rows,
-  onToggle,
 }: {
   from: LangCode;
   to: LangCode;
   rows: SentenceWordRow[];
-  onToggle: (id: string, manual: boolean) => void;
 }) {
   const groups = [
     ["noun", "Nouns"],
@@ -72,13 +70,6 @@ function WordGroups({
                     <span className="pos">{row.pairKnown ? "Known" : "Learning"}</span>
                     {row.eligible ? <span className="pos"> in sentences</span> : null}
                   </p>
-                  <div className="tool-row">
-                    <KnownButton
-                      known={row.pairKnown}
-                      manual={row.pairManual}
-                      onToggle={(manual) => onToggle(row.id, manual)}
-                    />
-                  </div>
                 </li>
               ))}
             </ul>
@@ -89,36 +80,12 @@ function WordGroups({
   );
 }
 
-function KnownButton({
-  known,
-  manual,
-  onToggle,
-}: {
-  known: boolean;
-  manual: boolean;
-  onToggle: (manual: boolean) => void;
-}) {
-  // Practice-earned known is shown only as the Known badge; only manual marks toggle.
-  if (known && !manual) return null;
-  return (
-    <button
-      type="button"
-      className={manual ? "sentence-known on" : "sentence-known"}
-      aria-pressed={manual}
-      onClick={() => onToggle(!manual)}
-    >
-      {manual ? "Unmark" : "Mark known"}
-    </button>
-  );
-}
-
 export function SentenceQuiz({
   from,
   to,
   studyEntries,
   revision,
   read,
-  onToggleManual,
   onExit,
 }: {
   from: LangCode;
@@ -126,7 +93,6 @@ export function SentenceQuiz({
   studyEntries: readonly Entry[];
   revision: number;
   read: (from: LangCode, to: LangCode) => Map<string, WordStat>;
-  onToggleManual: (from: LangCode, to: LangCode, wordId: string, manual: boolean) => void;
   onExit: () => void;
 }) {
   const [grammar, setGrammar] = useState<GrammarFile | null>(null);
@@ -206,11 +172,6 @@ export function SentenceQuiz({
   useEffect(() => {
     if (revealed) inputRef.current?.blur();
   }, [revealed]);
-
-  function toggle(id: string, manual: boolean) {
-    // toggleManual writes the flag to both direction docs for the pair.
-    onToggleManual(from, to, id, manual);
-  }
 
   function start() {
     if (sentences.length < MIN_READY_SENTENCES) return;
@@ -534,7 +495,7 @@ export function SentenceQuiz({
   const hint = unlocked
     ? `${sentences.length} sentences ready. A round asks for ${Math.min(SENTENCE_ROUND, sentences.length)}.`
     : unlockHint(sentences.length, vocab) ||
-      `${sentences.length} of ${MIN_READY_SENTENCES} sentences ready. Mark words you already know, or keep quizzing them.`;
+      `${sentences.length} of ${MIN_READY_SENTENCES} sentences ready. Keep quizzing words until the last two answers are correct.`;
 
   return (
     <div className="stack">
@@ -553,7 +514,7 @@ export function SentenceQuiz({
         <button type="button" className="primary" onClick={start} disabled={!unlocked}>
           Start sentence quiz
         </button>
-        <WordGroups from={from} to={to} rows={rows} onToggle={toggle} />
+        <WordGroups from={from} to={to} rows={rows} />
         <button type="button" className="secondary" onClick={onExit}>
           Back to setup
         </button>

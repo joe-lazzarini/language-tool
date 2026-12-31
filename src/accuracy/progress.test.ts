@@ -74,6 +74,26 @@ describe("summarizePairProgress", () => {
       weak: 0,
     });
   });
+
+  it("does not count a stored legacy manual flag as known", () => {
+    const manualOnly: WordStat = {
+      correct: 0,
+      attempts: 0,
+      lastSeen: 5,
+      windowBits: 0,
+      windowLen: 0,
+      manual: true,
+    };
+    const forward = new Map<string, WordStat>([["cat", manualOnly]]);
+    const reverse = new Map<string, WordStat>([["cat", { ...manualOnly, lastSeen: 6 }]]);
+    expect(summarizePairProgress([{ id: "cat" }], forward, reverse)).toEqual({
+      total: 1,
+      known: 0,
+      learning: 0,
+      unpracticed: 1,
+      weak: 0,
+    });
+  });
 });
 
 describe("hardestWords", () => {
