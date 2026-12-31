@@ -220,53 +220,58 @@ function headingLevel(line: string): number {
   return match ? match[1].length : 0;
 }
 
+type PosBlock = { pos: string; block: string; level: number };
+
 /**
- * First part-of-speech block in a language section.
- * Later homographs (kruchy adjective vs noun-form of kruch; casa noun vs
- * verb-form of casar) must not override the citation entry.
+ * Every part-of-speech block in a language section, in page order.
+ * Etymology uses === ===; POS under it is often ==== ====.
  */
-function firstPos(section: string): { pos: string; properNoun: boolean; block: string } {
-  // Etymology blocks use === ===, and the part of speech under them is often ==== ====.
-  let pos = "";
+function posBlocks(section: string): { blocks: PosBlock[]; properNoun: boolean } {
+  const blocks: PosBlock[] = [];
   let sawProper = false;
   let sawCommon = false;
-  let blockStart = 0;
-  let blockLevel = 0;
-  let found = false;
   const headingRe = /^={3,4}\s*([^=\n]+?)\s*={3,4}\s*$/gm;
-  for (const match of section.matchAll(headingRe)) {
+  const matches = [...section.matchAll(headingRe)];
+  for (let i = 0; i < matches.length; i++) {
+    const match = matches[i]!;
     const raw = match[1].trim().toLowerCase();
     const isProper = raw === "proper noun";
     const mapped = isProper ? "noun" : POS_MAP[raw];
     if (!mapped) continue;
     if (isProper) sawProper = true;
     else sawCommon = true;
-    if (!found) {
-      pos = mapped;
-      found = true;
-      blockStart = (match.index ?? 0) + match[0].length;
-      blockLevel = headingLevel(match[0]);
-    }
-  }
-
-  let block = section;
-  if (found) {
+    const blockStart = (match.index ?? 0) + match[0].length;
+    const blockLevel = headingLevel(match[0]);
     const rest = section.slice(blockStart);
     let end = rest.length;
     const nextHeading = /^={2,6}[^=\n]/gm;
-    for (const match of rest.matchAll(nextHeading)) {
-      const level = headingLevel(match[0]);
+    for (const next of rest.matchAll(nextHeading)) {
+      const level = headingLevel(next[0]);
       // Stay inside deeper subheads (Declension, Conjugation). Stop at the next
       // POS / etymology heading of the same or higher level.
       if (level > 0 && level <= blockLevel) {
-        end = match.index ?? rest.length;
+        end = next.index ?? rest.length;
         break;
       }
     }
-    block = rest.slice(0, end);
+    blocks.push({ pos: mapped, block: rest.slice(0, end), level: blockLevel });
   }
+  return { blocks, properNoun: sawProper && !sawCommon };
+}
 
-  return { pos, properNoun: sawProper && !sawCommon, block };
+function firstPos(section: string): { pos: string; properNoun: boolean; block: string } {
+  const { blocks, properNoun } = posBlocks(section);
+  if (blocks.length === 0) return { pos: "", properNoun, block: section };
+  const first = blocks[0]!;
+  return { pos: first.pos, properNoun, block: first.block };
+}
+
+/** POS pairs that are both real lemmas (not adj→noun nominalizations). */
+function complementaryLemmaPos(a: string, b: string): boolean {
+  const pair = new Set([a, b]);
+  return (
+    (pair.has("noun") && pair.has("verb")) || (pair.has("adjective") && pair.has("adverb"))
+  );
 }
 
 /**
@@ -583,19 +588,39 @@ function dedupeAnswers(answers: AcceptedAnswer[]): AcceptedAnswer[] {
 export function parseLangEntry(wikitext: string, lang: LangCode): LangParse | null {
   const section = extractLanguageSection(wikitext, lang);
   if (section == null) return null;
-  const { pos, properNoun, block } = firstPos(section);
-  // Citation glosses belong to the first POS. A later homograph form-of
-  // (kruchy → kruch, mieć → mieść, casa → casar) must not erase them.
-  const glosses = firstGloss(block);
-  // Form-of only when this POS has no citation gloss. Search the first POS
-  // block so a later homograph cannot rewrite a real lemma.
-  const formOfLemma = glosses.length > 0 ? undefined : findFormOf(block, lang);
+  const { blocks, properNoun } = posBlocks(section);
+  const first = blocks[0];
+  const pos = first?.pos ?? "";
+  const primaryBlock = first?.block ?? section;
+
+  // Citation glosses: start with the first POS (incl. nested ##). A later
+  // homograph form-of (kruchy → kruch, casa → casar) must not erase them.
+  // Also merge glosses from complementary lemma POS (noun+verb, adj+adverb)
+  // so a real multi-POS word keeps both meanings. Do NOT merge adj→noun
+  // nominalizations (młody → young boy, dobry → B, mały → little man).
+  const primaryGlosses = firstGloss(primaryBlock);
+  const glosses = [...primaryGlosses];
+  if (primaryGlosses.length > 0 && first) {
+    for (const later of blocks.slice(1)) {
+      if (!complementaryLemmaPos(first.pos, later.pos)) continue;
+      const laterGlosses = firstGloss(later.block);
+      // Skip form-of-only blocks (Spanish casa verb → casar).
+      if (laterGlosses.length === 0) continue;
+      for (const gloss of laterGlosses) glosses.push(gloss);
+    }
+  }
+  const mergedGlosses = dedupeAnswers(glosses).slice(0, 6);
+
+  // Form-of only when the first POS has no citation gloss. Search that block
+  // so a later homograph cannot rewrite a real lemma.
+  const formOfLemma =
+    primaryGlosses.length > 0 ? undefined : findFormOf(primaryBlock, lang);
   const translations = firstTranslations(section);
   const hasTranslations = Object.values(translations).some((items) => items && items.length > 0);
-  if (!pos && !formOfLemma && glosses.length === 0 && !hasTranslations) return null;
+  if (!pos && !formOfLemma && mergedGlosses.length === 0 && !hasTranslations) return null;
   return {
     pos: pos || "word",
-    glosses,
+    glosses: mergedGlosses,
     translations,
     formOfLemma,
     properNoun: properNoun || undefined,

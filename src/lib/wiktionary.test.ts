@@ -101,6 +101,62 @@ describe("parseLangEntry", () => {
     expect(parsed?.glosses).toEqual([{ text: "young" }]);
   });
 
+  it("merges noun+verb lemma glosses but skips a later form-of POS", () => {
+    const book = parseLangEntry(
+      `==English==
+===Noun===
+# [[book]] {{gl|bound pages}}
+===Verb===
+# to [[reserve]], to [[book]]
+`,
+      "en",
+    );
+    expect(book?.pos).toBe("noun");
+    expect(book?.glosses.map((row) => row.text)).toEqual(["book", "to reserve", "to book"]);
+    expect(book?.formOfLemma).toBeUndefined();
+
+    const casa = parseLangEntry(
+      `==Spanish==
+===Noun===
+# [[house]]
+===Verb===
+{{head|es|verb form}}
+# {{es-verb form of|casar}}
+`,
+      "es",
+    );
+    expect(casa?.pos).toBe("noun");
+    expect(casa?.glosses).toEqual([{ text: "house" }]);
+    expect(casa?.formOfLemma).toBeUndefined();
+  });
+
+  it("merges adjective+adverb lemma glosses but not adjective→noun nominalizations", () => {
+    const hard = parseLangEntry(
+      `==English==
+===Adjective===
+# [[hard]] {{gl|solid}}
+===Adverb===
+# [[hard]], [[heavily]]
+`,
+      "en",
+    );
+    expect(hard?.pos).toBe("adjective");
+    expect(hard?.glosses.map((row) => row.text)).toEqual(["hard", "heavily"]);
+
+    const dobry = parseLangEntry(
+      `==Polish==
+===Adjective===
+# {{q|of people}}
+## [[good]]
+===Noun===
+# {{lb|pl|education}} [[B]]
+`,
+      "pl",
+    );
+    expect(dobry?.pos).toBe("adjective");
+    expect(dobry?.glosses).toEqual([{ text: "good" }]);
+  });
+
   it("does not treat a definition that mentions plural and of [[shirt]] as a form-of", () => {
     const parsed = parseLangEntry(
       `==Polish==
