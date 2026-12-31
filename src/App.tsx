@@ -301,7 +301,7 @@ export function Home({
           <p className="hint">
             {settings.mode === "study"
               ? "Flip or type to check. No score — just practice."
-              : "Type every answer. Your score is counted at the end."}
+              : "Type every answer. Skip or flip counts as a miss. Your score is counted at the end."}
           </p>
         </div>
 
@@ -546,7 +546,8 @@ export function Session({
 
   function reveal() {
     if (!word || revealed) return;
-    // Quiz skip means "not known" — record as a miss. Study uses flip instead.
+    // Quiz skip or a first quiz flip means "not known" — record as a miss.
+    // Study flip is unscored and does not use this path.
     setCorrect(false);
     setRevealed(true);
     setShowingBack(true);
@@ -555,7 +556,16 @@ export function Session({
   }
 
   function flipCard() {
-    if (mode !== "study" || !word) return;
+    if (!word) return;
+    if (mode === "quiz") {
+      // First flip to the back is a miss, same as Skip. Later flips only turn the card.
+      if (!revealed) {
+        reveal();
+        return;
+      }
+      setShowingBack((back) => !back);
+      return;
+    }
     // Flip to the back is the study reveal: show the answer, do not grade.
     // Flipping back keeps the reveal so Next stays available.
     setShowingBack((back) => !back);
@@ -615,11 +625,12 @@ export function Session({
     function onKeyDown(event: KeyboardEvent) {
       const composing = isComposingKeyEvent(event) || composingRef.current;
       const kind = keyTargetKind(event.target);
-      // Study: Space / Enter flip when focus is not in a text field and the
-      // card cannot yet advance. After a flip or a correct check, the same
-      // keys keep the existing Next shortcut. Typing in the answer box is left alone.
+      // Space / Enter flip when focus is not in a text field and the
+      // card cannot yet advance. After a study flip or a correct check, the same
+      // keys keep the existing Next shortcut. A quiz flip is a miss, so these
+      // keys keep flipping until the required retype is confirmed. Typing in
+      // the answer box is left alone.
       if (
-        mode === "study" &&
         isAdvanceKey(event.key) &&
         !event.repeat &&
         !composing &&
@@ -720,18 +731,24 @@ export function Session({
 
   if (!word) return null;
 
-  const flipButton =
-    mode === "study" ? (
-      <button
-        type="button"
-        className="secondary"
-        onClick={flipCard}
-        aria-pressed={showingBack}
-        aria-label={showingBack ? "Showing translation. Flip to prompt" : "Showing prompt. Flip to translation"}
-      >
-        Flip
-      </button>
-    ) : null;
+  const quizFlipScores = mode === "quiz" && !revealed;
+  const flipButton = (
+    <button
+      type="button"
+      className="secondary"
+      onClick={flipCard}
+      aria-pressed={showingBack}
+      aria-label={
+        showingBack
+          ? "Showing translation. Flip to prompt"
+          : quizFlipScores
+            ? "Showing prompt. Flip to translation. Counts as a miss"
+            : "Showing prompt. Flip to translation"
+      }
+    >
+      {quizFlipScores ? "Flip (counts as miss)" : "Flip"}
+    </button>
+  );
 
   return (
     <div className="stack session">
@@ -753,60 +770,39 @@ export function Session({
         <span style={{ width: `${((index + (revealed ? 1 : 0)) / total) * 100}%` }} />
       </div>
 
-      {mode === "study" ? (
-        <div className="flip-scene">
-          <article
-            className={`card flip-card ${showingBack ? "is-flipped" : ""} ${
-              revealed ? (correct === true ? "ok" : correct === false ? "bad" : "open") : ""
-            }`}
-            onClick={flipCard}
-          >
-            <div className="flip-inner">
-              <div className="flip-face flip-front" aria-hidden={showingBack}>
-                <p className="card-kicker">
-                  {sessionKicker(from, to)}
-                  <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
-                </p>
-                <p className="prompt" lang={languageByCode(from).locale}>
-                  {prompt}
-                </p>
-              </div>
-              <div className="flip-face flip-back" aria-hidden={!showingBack}>
-                <p className="card-kicker">
-                  {sessionKicker(from, to)}
-                  <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
-                </p>
-                <div className="feedback" role={showingBack ? "status" : undefined}>
-                  {correct === true && <p className="ok-text">Correct</p>}
-                  {correct === false && <p className="bad-text">Incorrect</p>}
-                  {correct === null && <p className="open-text">Answer</p>}
-                  <AnswerReveal answers={revealAnswers(word, to)} />
-                  <p className="also">{formText(word, from)}</p>
-                </div>
+      <div className="flip-scene">
+        <article
+          className={`card flip-card ${showingBack ? "is-flipped" : ""} ${
+            revealed ? (correct === true ? "ok" : correct === false ? "bad" : "open") : ""
+          }`}
+          onClick={flipCard}
+        >
+          <div className="flip-inner">
+            <div className="flip-face flip-front" aria-hidden={showingBack}>
+              <p className="card-kicker">
+                {sessionKicker(from, to)}
+                <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
+              </p>
+              <p className="prompt" lang={languageByCode(from).locale}>
+                {prompt}
+              </p>
+            </div>
+            <div className="flip-face flip-back" aria-hidden={!showingBack}>
+              <p className="card-kicker">
+                {sessionKicker(from, to)}
+                <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
+              </p>
+              <div className="feedback" role={showingBack ? "status" : undefined}>
+                {correct === true && <p className="ok-text">Correct</p>}
+                {correct === false && <p className="bad-text">Incorrect</p>}
+                {correct === null && <p className="open-text">Answer</p>}
+                <AnswerReveal answers={revealAnswers(word, to)} />
+                <p className="also">{formText(word, from)}</p>
               </div>
             </div>
-          </article>
-        </div>
-      ) : (
-        <article className={`card ${revealed ? (correct === true ? "ok" : correct === false ? "bad" : "open") : ""}`}>
-          <p className="card-kicker">
-            {sessionKicker(from, to)}
-            <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
-          </p>
-          <p className="prompt" lang={languageByCode(from).locale}>
-            {prompt}
-          </p>
-          {revealed && (
-            <div className="feedback" role="status">
-              {correct === true && <p className="ok-text">Correct</p>}
-              {correct === false && <p className="bad-text">Incorrect</p>}
-              {correct === null && <p className="open-text">Answer</p>}
-              <AnswerReveal answers={revealAnswers(word, to)} />
-              <p className="also">{formText(word, from)}</p>
-            </div>
-          )}
+          </div>
         </article>
-      )}
+      </div>
 
       <form className="answer" onSubmit={onSubmit}>
         <label className="sr" htmlFor="answer">
@@ -850,19 +846,21 @@ export function Session({
           label={`${languageName(to)} letters`}
           onInsert={insertLetter}
         />
-        <div className="actions">
+        {mode === "quiz" && !revealed ? (
+          <p className="hint flip-miss-hint">Flipping the card counts as a miss, same as Skip.</p>
+        ) : null}
+        <div className={`actions${mode === "quiz" && !revealed ? " quiz-actions" : ""}`}>
           {!revealed ? (
             <>
               <button type="submit" className="primary" disabled={!input.trim()}>
                 Check
               </button>
+              {flipButton}
               {mode === "quiz" ? (
                 <button type="button" className="secondary" onClick={reveal}>
                   Skip
                 </button>
-              ) : (
-                flipButton
-              )}
+              ) : null}
             </>
           ) : awaitingRetype ? (
             <div className="next-row">
