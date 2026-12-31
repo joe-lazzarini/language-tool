@@ -73,8 +73,17 @@ async function main() {
   assert(rules.includes("data.words.size() <= 1500"), "per-doc cap must stay 1500");
 
   // v4 peers firebase ^11 (this app); v5+/v6 need newer firebase majors.
-  await ensurePackage("@firebase/rules-unit-testing@4.0.1");
-  await ensurePackage("firebase");
+  // Install both in one shot — a second npm install can prune the first package.
+  await run("npm", [
+    "install",
+    "--no-save",
+    "--no-package-lock",
+    "--legacy-peer-deps",
+    "firebase",
+    "@firebase/rules-unit-testing@4.0.1",
+  ]);
+  require.resolve(join("@firebase/rules-unit-testing", "package.json"));
+  require.resolve(join("firebase", "package.json"));
 
   const port = await freePort();
   const tempDir = mkdtempSync(join(tmpdir(), "slowka-rules-"));
