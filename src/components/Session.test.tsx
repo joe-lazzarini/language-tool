@@ -61,8 +61,8 @@ function flipped(container: HTMLElement) {
 }
 
 function flipButton(container: HTMLElement) {
-  const found = container.querySelector('button[aria-pressed]');
-  if (!(found instanceof HTMLButtonElement) || found.textContent?.trim() !== "Flip") {
+  const found = container.querySelector("button[aria-pressed]");
+  if (!(found instanceof HTMLButtonElement) || !found.textContent?.trim().startsWith("Flip")) {
     throw new Error("missing Flip button");
   }
   return found;
@@ -188,7 +188,8 @@ describe("Session advance shortcut", () => {
     expect(space.defaultPrevented).toBe(false);
     expect(input.value).toBe("ko ");
     expect(prompt(container)).toBe("cat");
-    expect(container.querySelector(".feedback")).toBeNull();
+    expect(flipped(container)).toBe(false);
+    expect(container.querySelector(".flip-back")?.getAttribute("aria-hidden")).toBe("true");
 
     setValue(input, "kot");
     const submit = pressKey("Enter");
@@ -209,7 +210,8 @@ describe("Session advance shortcut", () => {
     releaseKey("Enter");
     pressKey("Enter");
     expect(prompt(container)).toBe("dog");
-    expect(container.querySelector(".feedback")).toBeNull();
+    expect(flipped(container)).toBe(false);
+    expect(container.querySelector(".flip-back")?.getAttribute("aria-hidden")).toBe("true");
     expect(container.textContent).not.toContain("Press Enter or Space");
   });
 
@@ -724,13 +726,183 @@ describe("Session advance shortcut", () => {
       expect(prompt(container)).toBe("cat");
     });
 
-    it("keeps quiz Skip and does not offer Flip in quiz", () => {
+    it("keeps quiz Skip and also offers Flip in quiz", () => {
       const { container } = session("quiz");
       expect(container.textContent).toContain("Skip");
-      expect([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Flip")).toBe(
-        false,
+      expect(flipButton(container).textContent?.trim()).toBe("Flip (counts as miss)");
+      expect(container.querySelector(".flip-card")).toBeTruthy();
+      expect(container.querySelector(".flip-miss-hint")?.textContent).toContain("counts as a miss");
+    });
+  });
+
+  describe("quiz card flip", () => {
+    function blurAnswer(container: HTMLElement) {
+      act(() => {
+        answerInput(container).blur();
+      });
+    }
+
+    it("records one miss when flipping to the back before answering", () => {
+      const graded: { id: string; correct: boolean }[] = [];
+      const { container } = mount(
+        <Session
+          words={words.slice(0, 2)}
+          mode="quiz"
+          from="en"
+          to="pl"
+          onExit={() => undefined}
+          onGraded={(id, correct) => graded.push({ id, correct })}
+        />,
       );
-      expect(container.querySelector(".flip-card")).toBeNull();
+      expect(container.textContent).toContain("0 correct");
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(flipped(container)).toBe(true);
+      expect(container.querySelector(".bad-text")?.textContent).toBe("Incorrect");
+      expect(container.querySelector(".flip-back")?.textContent).toContain("kot");
+      expect(container.querySelector(".retype-hint")).toBeTruthy();
+      expect(container.textContent).toContain("0 correct");
+      expect(graded).toEqual([{ id: "cat", correct: false }]);
+      expect(answerInput(container).disabled).toBe(false);
+
+      setValue(answerInput(container), "kot");
+      act(() => {
+        buttonNamed(container, "Confirm").click();
+      });
+      expect(container.textContent).toContain("0 correct");
+      expect(graded).toEqual([{ id: "cat", correct: false }]);
+    });
+
+    it("does not add misses when flipping back and forth again", () => {
+      const graded: { id: string; correct: boolean }[] = [];
+      const { container } = mount(
+        <Session
+          words={words.slice(0, 2)}
+          mode="quiz"
+          from="en"
+          to="pl"
+          onExit={() => undefined}
+          onGraded={(id, correct) => graded.push({ id, correct })}
+        />,
+      );
+      act(() => {
+        container.querySelector(".flip-card")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(graded).toEqual([{ id: "cat", correct: false }]);
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(flipped(container)).toBe(false);
+      act(() => {
+        flipButton(container).click();
+      });
+      act(() => {
+        container.querySelector(".flip-card")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(graded).toEqual([{ id: "cat", correct: false }]);
+      expect(container.textContent).toContain("0 correct");
+    });
+
+    it("records nothing more when flipping after a correct or wrong answer", () => {
+      const graded: { id: string; correct: boolean }[] = [];
+      const { container } = mount(
+        <Session
+          words={words.slice(0, 2)}
+          mode="quiz"
+          from="en"
+          to="pl"
+          onExit={() => undefined}
+          onGraded={(id, correct) => graded.push({ id, correct })}
+        />,
+      );
+      setValue(answerInput(container), "kot");
+      act(() => {
+        buttonNamed(container, "Check").click();
+      });
+      expect(container.querySelector(".ok-text")?.textContent).toBe("Correct");
+      expect(graded).toEqual([{ id: "cat", correct: true }]);
+      act(() => {
+        flipButton(container).click();
+      });
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(graded).toEqual([{ id: "cat", correct: true }]);
+      expect(container.textContent).toContain("1 correct");
+
+      act(() => {
+        buttonNamed(container, "Next").click();
+      });
+      setValue(answerInput(container), "nope");
+      act(() => {
+        buttonNamed(container, "Check").click();
+      });
+      expect(graded).toEqual([
+        { id: "cat", correct: true },
+        { id: "dog", correct: false },
+      ]);
+      act(() => {
+        flipButton(container).click();
+      });
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(graded).toEqual([
+        { id: "cat", correct: true },
+        { id: "dog", correct: false },
+      ]);
+    });
+
+    it("flips with Space or Enter when focus is not in the answer box", () => {
+      const graded: { id: string; correct: boolean }[] = [];
+      const { container } = mount(
+        <Session
+          words={words.slice(0, 2)}
+          mode="quiz"
+          from="en"
+          to="pl"
+          onExit={() => undefined}
+          onGraded={(id, correct) => graded.push({ id, correct })}
+        />,
+      );
+      blurAnswer(container);
+      pressKey(" ");
+      expect(flipped(container)).toBe(true);
+      expect(graded).toEqual([{ id: "cat", correct: false }]);
+      expect(prompt(container)).toBe("cat");
+      releaseKey(" ");
+      pressKey("Enter");
+      expect(prompt(container)).toBe("cat");
+      expect(graded).toEqual([{ id: "cat", correct: false }]);
+    });
+
+    it("does not flip or grade when typing Space or Enter in the answer box", () => {
+      const graded: { id: string; correct: boolean }[] = [];
+      const { container } = mount(
+        <Session
+          words={words}
+          mode="quiz"
+          from="en"
+          to="pl"
+          onExit={() => undefined}
+          onGraded={(id, correct) => graded.push({ id, correct })}
+        />,
+      );
+      const input = answerInput(container);
+      setValue(input, "ko");
+      const space = pressKey(" ", { target: input });
+      expect(space.defaultPrevented).toBe(false);
+      expect(input.value).toBe("ko ");
+      expect(flipped(container)).toBe(false);
+      expect(prompt(container)).toBe("cat");
+      expect(graded).toEqual([]);
+
+      setValue(input, "kot");
+      pressKey("Enter", { target: input });
+      expect(container.querySelector(".ok-text")?.textContent).toBe("Correct");
+      expect(prompt(container)).toBe("cat");
+      expect(graded).toEqual([{ id: "cat", correct: true }]);
     });
   });
 
@@ -756,7 +928,7 @@ describe("Session advance shortcut", () => {
       }
     });
     expect(prompt(container)).toBe("cat");
-    expect(container.querySelector(".feedback")).toBeNull();
+    expect(flipped(container)).toBe(false);
 
     const composingSpace = new KeyboardEvent("keydown", {
       key: " ",
@@ -769,7 +941,7 @@ describe("Session advance shortcut", () => {
       input.dispatchEvent(composingSpace);
     });
     expect(prompt(container)).toBe("cat");
-    expect(container.querySelector(".feedback")).toBeNull();
+    expect(flipped(container)).toBe(false);
 
     await act(async () => {
       input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "你" }));

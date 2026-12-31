@@ -594,6 +594,14 @@ a {
   grid-template-columns: 1fr auto;
 }
 
+.actions.quiz-actions {
+  grid-template-columns: 1fr auto auto;
+}
+
+.flip-miss-hint {
+  margin: 0 0 8px;
+}
+
 .actions .primary:only-child {
   grid-column: 1 / -1;
 }
@@ -1404,7 +1412,8 @@ button.linkish {
     padding: 22px 16px;
   }
 
-  .actions {
+  .actions,
+  .actions.quiz-actions {
     grid-template-columns: 1fr;
   }
 
