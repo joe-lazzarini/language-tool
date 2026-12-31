@@ -64,6 +64,8 @@ export type LangParse = {
   glosses: AcceptedAnswer[];
   translations: Partial<Record<LangCode, AcceptedAnswer[]>>;
   formOfLemma?: string;
+  /** True when the only POS heading(s) on the page are Proper noun. */
+  properNoun?: boolean;
 };
 
 /**
@@ -213,13 +215,38 @@ export function parseAbbreviationExpansion(
   return { candidates, ambiguousWithoutLang: true };
 }
 
-function firstPos(section: string): string {
+function firstPos(section: string): { pos: string; properNoun: boolean } {
   // Etymology blocks use === ===, and the part of speech under them is often ==== ====.
+  let pos = "";
+  let sawProper = false;
+  let sawCommon = false;
   for (const match of section.matchAll(/^={3,4}\s*([^=\n]+?)\s*={3,4}\s*$/gm)) {
-    const mapped = POS_MAP[match[1].trim().toLowerCase()];
-    if (mapped) return mapped;
+    const raw = match[1].trim().toLowerCase();
+    if (raw === "proper noun") {
+      sawProper = true;
+      if (!pos) pos = "noun";
+      continue;
+    }
+    const mapped = POS_MAP[raw];
+    if (mapped) {
+      sawCommon = true;
+      if (!pos) pos = mapped;
+    }
   }
-  return "";
+  return { pos, properNoun: sawProper && !sawCommon };
+}
+
+/**
+ * Chinese soft redirect: simplified pages often only contain `{{zh-see|傳統}}`.
+ * Returns the target page title, or null when absent.
+ */
+export function parseZhSee(wikitext: string): string | null {
+  const section = extractLanguageSection(wikitext, "zh");
+  if (section == null) return null;
+  const match = /\{\{zh-see\|([^|}]+)/i.exec(section);
+  if (!match) return null;
+  const target = cleanWikiText(match[1]).trim();
+  return target || null;
 }
 
 /** Strip Wiktionary sense ids and Cyrillic stress marks from a citation lemma. */
@@ -325,7 +352,7 @@ function findFormOf(section: string, lang: LangCode): string | undefined {
 
   // Prefer a hit that matches the first POS heading when several lemmas appear
   // (e.g. Spanish "hablas" → noun habla vs verb hablar).
-  const pos = firstPos(section);
+  const pos = firstPos(section).pos;
   const matchingPos = pos ? hits.find((hit) => hit.posHint === pos) : undefined;
   // Prefer head-template lemmas (Polish) over later prose noise.
   const headHit = hits.find((hit) => hit.source === "head");
@@ -481,7 +508,7 @@ function dedupeAnswers(answers: AcceptedAnswer[]): AcceptedAnswer[] {
 export function parseLangEntry(wikitext: string, lang: LangCode): LangParse | null {
   const section = extractLanguageSection(wikitext, lang);
   if (section == null) return null;
-  const pos = firstPos(section);
+  const { pos, properNoun } = firstPos(section);
   const formOfLemma = findFormOf(section, lang);
   const glosses = formOfLemma ? [] : firstGloss(section);
   const translations = firstTranslations(section);
@@ -492,5 +519,6 @@ export function parseLangEntry(wikitext: string, lang: LangCode): LangParse | nu
     glosses,
     translations,
     formOfLemma,
+    properNoun: properNoun || undefined,
   };
 }

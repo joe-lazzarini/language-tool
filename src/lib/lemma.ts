@@ -252,8 +252,19 @@ export function buildLemmaIndex(grammar: GrammarFile): LemmaIndex {
   return index;
 }
 
+/** Decks already merged into a given lemma index (avoids ~16 ms re-walk per lookup). */
+const indexedDecks = new WeakMap<LemmaIndex, WeakSet<readonly Entry[]>>();
+
 /** Also treat bundled deck citation forms as lemmas (identity map). */
-export function indexDeckCitations(index: LemmaIndex, deck: Entry[]): void {
+export function indexDeckCitations(index: LemmaIndex, deck: readonly Entry[]): void {
+  let seen = indexedDecks.get(index);
+  if (!seen) {
+    seen = new WeakSet();
+    indexedDecks.set(index, seen);
+  }
+  if (seen.has(deck)) return;
+  seen.add(deck);
+
   for (const entry of deck) {
     if (entry.custom) continue;
     for (const [code, form] of Object.entries(entry.forms)) {
