@@ -129,7 +129,7 @@ export function acceptedFor(entry: Entry, to: LangCode): string[] {
   return acceptedAnswers(entry, to).map((item) => item.text);
 }
 
-/** Canonical answers to show after check / skip / study reveal. */
+/** Canonical answers to show after check / skip / study flip. */
 export function revealAnswers(entry: Entry, lang: LangCode): AcceptedAnswer[] {
   const seen = new Set<string>();
   const out: AcceptedAnswer[] = [];

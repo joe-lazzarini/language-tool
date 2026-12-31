@@ -56,6 +56,18 @@ function prompt(container: HTMLElement) {
   return container.querySelector(".prompt")?.textContent;
 }
 
+function flipped(container: HTMLElement) {
+  return Boolean(container.querySelector(".flip-card.is-flipped"));
+}
+
+function flipButton(container: HTMLElement) {
+  const found = container.querySelector('button[aria-pressed]');
+  if (!(found instanceof HTMLButtonElement) || found.textContent?.trim() !== "Flip") {
+    throw new Error("missing Flip button");
+  }
+  return found;
+}
+
 function answerInput(container: HTMLElement) {
   const input = container.querySelector("#answer");
   if (!(input instanceof HTMLInputElement)) throw new Error("missing answer input");
@@ -229,30 +241,46 @@ describe("Session advance shortcut", () => {
   });
 
   // Word Quiz and Study keep the retype-after-miss gate (sentence quiz does not).
-  it.each([
-    ["study", "Reveal", "kot"],
-    ["quiz", "Skip", "kot"],
-  ] as const)("requires a matching retype in %s before advance shortcuts work", (mode, reveal, answer) => {
-    const { container } = session(mode);
+  it("requires a matching retype in quiz after Skip before advance shortcuts work", () => {
+    const { container } = session("quiz");
     act(() => {
-      buttonNamed(container, reveal).click();
+      buttonNamed(container, "Skip").click();
     });
     expect(container.querySelector(".retype-hint")).toBeTruthy();
     expect(container.querySelector(".advance-hint")).toBeNull();
     pressKey(" ");
     expect(prompt(container)).toBe("cat");
     releaseKey(" ");
-    confirmRetype(container, answer);
+    confirmRetype(container, "kot");
     pressKey(" ");
     releaseKey(" ");
     expect(prompt(container)).toBe("dog");
     act(() => {
-      buttonNamed(container, reveal).click();
+      buttonNamed(container, "Skip").click();
     });
     confirmRetype(container, "pies");
     pressKey("Enter");
     releaseKey("Enter");
     expect(prompt(container)).toBe("bird");
+  });
+
+  it("requires a matching retype in study after a wrong typed answer", () => {
+    const { container } = session("study");
+    setValue(answerInput(container), "nope");
+    act(() => {
+      buttonNamed(container, "Check").click();
+    });
+    expect(container.querySelector(".bad-text")?.textContent).toBe("Incorrect");
+    expect(container.querySelector(".retype-hint")).toBeTruthy();
+    expect(container.querySelector(".advance-hint")).toBeNull();
+    pressKey(" ");
+    expect(prompt(container)).toBe("cat");
+    releaseKey(" ");
+    confirmRetype(container, "kot");
+    pressKey(" ");
+    releaseKey(" ");
+    expect(prompt(container)).toBe("dog");
+    expect(flipped(container)).toBe(false);
   });
 
   it("does not take keys from another text field or double-activate buttons", () => {
@@ -318,9 +346,8 @@ describe("Session advance shortcut", () => {
   it("finishes the round from the keyboard and ignores modified Enter", () => {
     const { container } = session("study", [words[0]]);
     act(() => {
-      buttonNamed(container, "Reveal").click();
+      buttonNamed(container, "Flip").click();
     });
-    confirmRetype(container, "kot");
     expect(buttonNamed(container, "Finish").parentElement?.textContent).toContain("Press Enter or Space");
     const modified = pressKey("Enter", { ctrlKey: true });
     expect(modified.defaultPrevented).toBe(false);
@@ -334,11 +361,12 @@ describe("Session advance shortcut", () => {
   it("does not let Space skip a miss before the retype is confirmed", () => {
     const { container } = session("study");
     const input = answerInput(container);
-    setValue(input, "kot");
+    setValue(input, "nope");
     pressKey(" ", { target: input });
-    expect(input.value).toBe("kot ");
+    expect(input.value).toBe("nope ");
+    setValue(input, "nope");
     act(() => {
-      buttonNamed(container, "Reveal").click();
+      buttonNamed(container, "Check").click();
     });
     expect(prompt(container)).toBe("cat");
     expect(answerInput(container).disabled).toBe(false);
@@ -410,7 +438,7 @@ describe("Session advance shortcut", () => {
     expect(document.activeElement).toBe(answerInput(container));
   });
 
-  it("accepts any matching form when confirming a study reveal retype", () => {
+  it("accepts any matching form when confirming a study miss retype", () => {
     const multi: Entry = {
       id: "this",
       pos: "pronoun",
@@ -428,8 +456,9 @@ describe("Session advance shortcut", () => {
       },
     };
     const { container } = session("study", [multi, words[1]]);
+    setValue(answerInput(container), "nope");
     act(() => {
-      buttonNamed(container, "Reveal").click();
+      buttonNamed(container, "Check").click();
     });
     expect(container.textContent).toContain("masculine");
     expect(container.textContent).toContain("feminine");
@@ -447,9 +476,10 @@ describe("Session advance shortcut", () => {
       }));
     }
 
-    function revealRetypeAndAdvance(container: HTMLElement, mode: Mode, answer: string) {
+    function missRetypeAndAdvance(container: HTMLElement, answer: string) {
+      setValue(answerInput(container), "nope");
       act(() => {
-        buttonNamed(container, mode === "quiz" ? "Skip" : "Reveal").click();
+        buttonNamed(container, "Check").click();
       });
       releaseKey("Enter");
       releaseKey(" ");
@@ -458,14 +488,15 @@ describe("Session advance shortcut", () => {
       releaseKey(" ");
     }
 
-    it("lists every study reveal as missed, including the last card via rapid Space", () => {
+    it("lists every study miss, including the last card via rapid Space", () => {
       const { container } = session("study");
-      revealRetypeAndAdvance(container, "study", "kot");
+      missRetypeAndAdvance(container, "kot");
       expect(prompt(container)).toBe("dog");
-      revealRetypeAndAdvance(container, "study", "pies");
+      missRetypeAndAdvance(container, "pies");
       expect(prompt(container)).toBe("bird");
+      setValue(answerInput(container), "nope");
       act(() => {
-        buttonNamed(container, "Reveal").click();
+        buttonNamed(container, "Check").click();
       });
       confirmRetype(container, "ptak");
       releaseKey(" ");
@@ -473,9 +504,9 @@ describe("Session advance shortcut", () => {
       expect(container.textContent).toContain("Study complete");
       expect(container.textContent).toContain("Missed (3)");
       expect(missLabels(container)).toEqual([
-        { answer: "kot", prompt: "cat", given: "skipped" },
-        { answer: "pies", prompt: "dog", given: "skipped" },
-        { answer: "ptak", prompt: "bird", given: "skipped" },
+        { answer: "kot", prompt: "cat", given: "you: nope" },
+        { answer: "pies", prompt: "dog", given: "you: nope" },
+        { answer: "ptak", prompt: "bird", given: "you: nope" },
       ]);
     });
 
@@ -544,8 +575,9 @@ describe("Session advance shortcut", () => {
 
     it("shows the summary with graded misses when exiting early during retype", () => {
       const { container } = session("study", words);
+      setValue(answerInput(container), "nope");
       act(() => {
-        buttonNamed(container, "Reveal").click();
+        buttonNamed(container, "Check").click();
       });
       expect(container.querySelector(".retype-hint")).toBeTruthy();
       act(() => {
@@ -554,6 +586,151 @@ describe("Session advance shortcut", () => {
       expect(container.textContent).toContain("Study complete");
       expect(container.textContent).toContain("Missed (1)");
       expect(missLabels(container)[0]?.answer).toBe("kot");
+    });
+  });
+
+  describe("study card flip", () => {
+    function blurAnswer(container: HTMLElement) {
+      act(() => {
+        answerInput(container).blur();
+      });
+    }
+
+    it("flips and unflips from a card click, the Flip button, and the keyboard", () => {
+      const { container } = session("study");
+      expect(flipped(container)).toBe(false);
+      expect(flipButton(container).getAttribute("aria-pressed")).toBe("false");
+      expect(flipButton(container).getAttribute("aria-label")).toBe("Showing prompt. Flip to translation");
+      expect(container.querySelector(".flip-back")?.getAttribute("aria-hidden")).toBe("true");
+
+      act(() => {
+        container.querySelector(".flip-card")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(flipped(container)).toBe(true);
+      expect(flipButton(container).getAttribute("aria-pressed")).toBe("true");
+      expect(flipButton(container).getAttribute("aria-label")).toBe("Showing translation. Flip to prompt");
+      expect(container.querySelector(".flip-back")?.getAttribute("aria-hidden")).toBe("false");
+      expect(container.querySelector(".open-text")?.textContent).toBe("Answer");
+      expect(container.querySelector(".flip-back")?.textContent).toContain("kot");
+      expect(container.querySelector(".retype-hint")).toBeNull();
+
+      act(() => {
+        container.querySelector(".flip-card")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      expect(flipped(container)).toBe(false);
+      expect(flipButton(container).getAttribute("aria-pressed")).toBe("false");
+
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(flipped(container)).toBe(true);
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(flipped(container)).toBe(false);
+    });
+
+    it("flips with Space or Enter when focus is not in the answer box", () => {
+      const { container } = session("study");
+      blurAnswer(container);
+      pressKey(" ");
+      expect(flipped(container)).toBe(true);
+      expect(container.querySelector(".open-text")?.textContent).toBe("Answer");
+      releaseKey(" ");
+      pressKey("Enter");
+      expect(prompt(container)).toBe("dog");
+      expect(flipped(container)).toBe(false);
+
+      blurAnswer(container);
+      pressKey("Enter");
+      expect(flipped(container)).toBe(true);
+      expect(prompt(container)).toBe("dog");
+    });
+
+    it("resets to the front on the next card", () => {
+      const { container } = session("study");
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(flipped(container)).toBe(true);
+      act(() => {
+        buttonNamed(container, "Next").click();
+      });
+      expect(prompt(container)).toBe("dog");
+      expect(flipped(container)).toBe(false);
+      expect(flipButton(container).getAttribute("aria-pressed")).toBe("false");
+      expect(container.querySelector(".open-text")?.textContent).toBe("Answer");
+      expect(container.querySelector(".flip-back")?.getAttribute("aria-hidden")).toBe("true");
+    });
+
+    it("does not grade or change stats when flipping", () => {
+      const graded: { id: string; correct: boolean }[] = [];
+      const { container } = mount(
+        <Session
+          words={words}
+          mode="study"
+          from="en"
+          to="pl"
+          onExit={() => undefined}
+          onGraded={(id, correct) => graded.push({ id, correct })}
+        />,
+      );
+      act(() => {
+        flipButton(container).click();
+      });
+      act(() => {
+        flipButton(container).click();
+      });
+      act(() => {
+        flipButton(container).click();
+      });
+      expect(graded).toEqual([]);
+      act(() => {
+        buttonNamed(container, "Next").click();
+      });
+      expect(graded).toEqual([]);
+      act(() => {
+        flipButton(container).click();
+      });
+      act(() => {
+        buttonNamed(container, "Next").click();
+      });
+      expect(prompt(container)).toBe("bird");
+      expect(graded).toEqual([]);
+      act(() => {
+        flipButton(container).click();
+      });
+      act(() => {
+        buttonNamed(container, "Finish").click();
+      });
+      expect(container.textContent).toContain("Study complete");
+      expect(container.textContent).not.toContain("Missed");
+      expect(graded).toEqual([]);
+    });
+
+    it("does not flip when typing Space or Enter in the answer box", () => {
+      const { container } = session("study");
+      const input = answerInput(container);
+      setValue(input, "ko");
+      const space = pressKey(" ", { target: input });
+      expect(space.defaultPrevented).toBe(false);
+      expect(input.value).toBe("ko ");
+      expect(flipped(container)).toBe(false);
+      expect(prompt(container)).toBe("cat");
+
+      setValue(input, "kot");
+      pressKey("Enter", { target: input });
+      expect(container.querySelector(".ok-text")?.textContent).toBe("Correct");
+      expect(prompt(container)).toBe("cat");
+    });
+
+    it("keeps quiz Skip and does not offer Flip in quiz", () => {
+      const { container } = session("quiz");
+      expect(container.textContent).toContain("Skip");
+      expect([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Flip")).toBe(
+        false,
+      );
+      expect(container.querySelector(".flip-card")).toBeNull();
     });
   });
 

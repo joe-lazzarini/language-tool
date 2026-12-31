@@ -56,7 +56,14 @@ import { useAccuracy } from "./accuracy/useAccuracy";
 import { isActiveGoal } from "./plan/goals";
 import { buildPlanReport } from "./plan/report";
 import { usePlan } from "./plan/usePlan";
-import { applyAdvanceKey, keyTargetKind, releaseAdvanceKey, type AdvanceKeyHold } from "./lib/advanceKey";
+import {
+  advanceKeyId,
+  applyAdvanceKey,
+  isAdvanceKey,
+  keyTargetKind,
+  releaseAdvanceKey,
+  type AdvanceKeyHold,
+} from "./lib/advanceKey";
 import { isComposingKeyEvent, shouldBlockGradeOrAdvance } from "./lib/ime";
 import { isCorrectAnswer } from "./lib/match";
 import { canAdvanceAfterReveal, mustConfirmRetype } from "./lib/retypeGate";
@@ -460,6 +467,7 @@ export function Session({
   const [index, setIndex] = useState(0);
   const [input, setInput] = useState("");
   const [revealed, setRevealed] = useState(false);
+  const [showingBack, setShowingBack] = useState(false);
   const [correct, setCorrect] = useState<boolean | null>(null);
   const [retypeConfirmed, setRetypeConfirmed] = useState(false);
   const [retypeHint, setRetypeHint] = useState<string | null>(null);
@@ -468,6 +476,7 @@ export function Session({
   const inputRef = useRef<HTMLInputElement>(null);
   const heldKeys = useRef(new Map<string, AdvanceKeyHold>());
   const nextRef = useRef<() => void>(() => {});
+  const flipRef = useRef<() => void>(() => {});
   const composingRef = useRef(false);
   /** Mirrors results so Finish / Exit never read a stale closure array. */
   const resultsRef = useRef<CardResult[]>([]);
@@ -526,6 +535,7 @@ export function Session({
     const ok = isCorrectAnswer(given, expected, acceptedFor(word, to), to);
     setCorrect(ok);
     setRevealed(true);
+    setShowingBack(true);
     commitResult(word, ok, given.trim());
     if (!ok) beginMissRetype();
     else {
@@ -536,11 +546,20 @@ export function Session({
 
   function reveal() {
     if (!word || revealed) return;
-    // Study reveal / quiz skip both mean "not known" — record as a miss.
-    setCorrect(mode === "quiz" ? false : null);
+    // Quiz skip means "not known" — record as a miss. Study uses flip instead.
+    setCorrect(false);
     setRevealed(true);
+    setShowingBack(true);
     commitResult(word, false, input.trim());
     beginMissRetype();
+  }
+
+  function flipCard() {
+    if (mode !== "study" || !word) return;
+    // Flip to the back is the study reveal: show the answer, do not grade.
+    // Flipping back keeps the reveal so Next stays available.
+    setShowingBack((back) => !back);
+    setRevealed(true);
   }
 
   function confirmRetype(given = input) {
@@ -573,6 +592,7 @@ export function Session({
     setIndex(indexRef.current);
     setInput("");
     setRevealed(false);
+    setShowingBack(false);
     setCorrect(null);
     setRetypeConfirmed(false);
     setRetypeHint(null);
@@ -587,6 +607,7 @@ export function Session({
   }
 
   nextRef.current = next;
+  flipRef.current = flipCard;
 
   useEffect(() => {
     if (done) return;
@@ -594,6 +615,26 @@ export function Session({
     function onKeyDown(event: KeyboardEvent) {
       const composing = isComposingKeyEvent(event) || composingRef.current;
       const kind = keyTargetKind(event.target);
+      // Study: Space / Enter flip when focus is not in a text field and the
+      // card cannot yet advance. After a flip or a correct check, the same
+      // keys keep the existing Next shortcut. Typing in the answer box is left alone.
+      if (
+        mode === "study" &&
+        isAdvanceKey(event.key) &&
+        !event.repeat &&
+        !composing &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        kind !== "typing" &&
+        kind !== "activation" &&
+        !canAdvance
+      ) {
+        event.preventDefault();
+        heldKeys.current.set(advanceKeyId(event.key), { preventRepeat: true });
+        flipRef.current();
+        return;
+      }
       const result = applyAdvanceKey(heldKeys.current, {
         key: event.key,
         repeat: event.repeat,
@@ -621,7 +662,7 @@ export function Session({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [canAdvance, done]);
+  }, [canAdvance, done, mode]);
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -679,6 +720,19 @@ export function Session({
 
   if (!word) return null;
 
+  const flipButton =
+    mode === "study" ? (
+      <button
+        type="button"
+        className="secondary"
+        onClick={flipCard}
+        aria-pressed={showingBack}
+        aria-label={showingBack ? "Showing translation. Flip to prompt" : "Showing prompt. Flip to translation"}
+      >
+        Flip
+      </button>
+    ) : null;
+
   return (
     <div className="stack session">
       <div className="topbar">
@@ -699,24 +753,60 @@ export function Session({
         <span style={{ width: `${((index + (revealed ? 1 : 0)) / total) * 100}%` }} />
       </div>
 
-      <article className={`card ${revealed ? (correct === true ? "ok" : correct === false ? "bad" : "open") : ""}`}>
-        <p className="card-kicker">
-          {sessionKicker(from, to)}
-          <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
-        </p>
-        <p className="prompt" lang={languageByCode(from).locale}>
-          {prompt}
-        </p>
-        {revealed && (
-          <div className="feedback" role="status">
-            {correct === true && <p className="ok-text">Correct</p>}
-            {correct === false && <p className="bad-text">Incorrect</p>}
-            {correct === null && <p className="open-text">Answer</p>}
-            <AnswerReveal answers={revealAnswers(word, to)} />
-            <p className="also">{formText(word, from)}</p>
-          </div>
-        )}
-      </article>
+      {mode === "study" ? (
+        <div className="flip-scene">
+          <article
+            className={`card flip-card ${showingBack ? "is-flipped" : ""} ${
+              revealed ? (correct === true ? "ok" : correct === false ? "bad" : "open") : ""
+            }`}
+            onClick={flipCard}
+          >
+            <div className="flip-inner">
+              <div className="flip-face flip-front" aria-hidden={showingBack}>
+                <p className="card-kicker">
+                  {sessionKicker(from, to)}
+                  <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
+                </p>
+                <p className="prompt" lang={languageByCode(from).locale}>
+                  {prompt}
+                </p>
+              </div>
+              <div className="flip-face flip-back" aria-hidden={!showingBack}>
+                <p className="card-kicker">
+                  {sessionKicker(from, to)}
+                  <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
+                </p>
+                <div className="feedback" role={showingBack ? "status" : undefined}>
+                  {correct === true && <p className="ok-text">Correct</p>}
+                  {correct === false && <p className="bad-text">Incorrect</p>}
+                  {correct === null && <p className="open-text">Answer</p>}
+                  <AnswerReveal answers={revealAnswers(word, to)} />
+                  <p className="also">{formText(word, from)}</p>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      ) : (
+        <article className={`card ${revealed ? (correct === true ? "ok" : correct === false ? "bad" : "open") : ""}`}>
+          <p className="card-kicker">
+            {sessionKicker(from, to)}
+            <span className="pos">{word.custom ? "your word · " : ""}{word.pos}</span>
+          </p>
+          <p className="prompt" lang={languageByCode(from).locale}>
+            {prompt}
+          </p>
+          {revealed && (
+            <div className="feedback" role="status">
+              {correct === true && <p className="ok-text">Correct</p>}
+              {correct === false && <p className="bad-text">Incorrect</p>}
+              {correct === null && <p className="open-text">Answer</p>}
+              <AnswerReveal answers={revealAnswers(word, to)} />
+              <p className="also">{formText(word, from)}</p>
+            </div>
+          )}
+        </article>
+      )}
 
       <form className="answer" onSubmit={onSubmit}>
         <label className="sr" htmlFor="answer">
@@ -766,15 +856,20 @@ export function Session({
               <button type="submit" className="primary" disabled={!input.trim()}>
                 Check
               </button>
-              <button type="button" className="secondary" onClick={reveal}>
-                {mode === "quiz" ? "Skip" : "Reveal"}
-              </button>
+              {mode === "quiz" ? (
+                <button type="button" className="secondary" onClick={reveal}>
+                  Skip
+                </button>
+              ) : (
+                flipButton
+              )}
             </>
           ) : awaitingRetype ? (
             <div className="next-row">
               <button type="submit" className="primary" disabled={!input.trim()}>
                 Confirm
               </button>
+              {flipButton}
               <p className="hint retype-hint">Type the correct answer to continue</p>
               {retypeHint ? (
                 <p className="bad-text retype-feedback" role="status">
@@ -787,6 +882,7 @@ export function Session({
               <button type="submit" className="primary">
                 {index + 1 >= total ? "Finish" : "Next"}
               </button>
+              {flipButton}
               <p className="hint advance-hint">Press Enter or Space</p>
             </div>
           )}
