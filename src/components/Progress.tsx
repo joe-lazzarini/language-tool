@@ -91,23 +91,17 @@ export function Progress({
             <span className="progress-swatch progress-swatch-learning" aria-hidden="true" /> Learning
             <span className="progress-swatch progress-swatch-fresh" aria-hidden="true" /> Not yet practiced
           </p>
-          {counts.known > 0 ? (
-            <p className="hint">
-              {counts.knownManual > 0 && counts.knownEarned > 0
-                ? `${counts.knownManual} marked known · ${counts.knownEarned} earned by answering`
-                : counts.knownManual > 0
-                  ? `${counts.knownManual} marked known manually`
-                  : `${counts.knownEarned} earned by answering (last 2 correct across both directions)`}
-            </p>
-          ) : null}
+          <p className="hint">
+            Known means the last two answers for this pair were correct (both directions combined).
+          </p>
         </div>
 
         {emptyPractice ? (
           <div className="progress-empty" role="status">
             <p className="mine-empty-title">No practice yet</p>
             <p className="hint">
-              Start a quiz or study round for {label}. Known status uses both directions of this pair: mark a word
-              known, or get the last two answers right.
+              Start a quiz or study round for {label}. Known status comes from your answers across both directions of
+              this pair.
             </p>
           </div>
         ) : null}

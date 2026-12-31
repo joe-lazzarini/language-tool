@@ -7,7 +7,7 @@ import {
   progressBarSegments,
   summarizePairProgress,
 } from "./progress";
-import { recordAttempt, withManual, type WordStat } from "./stats";
+import { recordAttempt, type WordStat } from "./stats";
 
 function missed(now = 1): WordStat {
   return recordAttempt(undefined, false, now);
@@ -35,22 +35,20 @@ function entry(id: string, prompt: string, answer: string, custom = false): Entr
 }
 
 describe("summarizePairProgress", () => {
-  it("splits the deck into known, learning, and unpracticed using pair-level known", () => {
-    const ids = [{ id: "known" }, { id: "learning" }, { id: "fresh" }, { id: "manual" }];
+  it("splits the deck into known, learning, and unpracticed using isKnownPair", () => {
+    const ids = [{ id: "known" }, { id: "learning" }, { id: "fresh" }, { id: "once" }];
     const forward = new Map<string, WordStat>([
       ["known", solid()],
       ["learning", missed()],
-      ["manual", withManual(undefined, true, 1)!],
+      ["once", once()],
     ]);
     const reverse = new Map<string, WordStat>([["known", once(5)]]);
 
     expect(summarizePairProgress(ids, forward, reverse)).toEqual({
       total: 4,
-      known: 2,
-      learning: 1,
+      known: 1,
+      learning: 2,
       unpracticed: 1,
-      knownManual: 1,
-      knownEarned: 1,
       weak: 1,
     });
   });
@@ -58,25 +56,12 @@ describe("summarizePairProgress", () => {
   it("counts a word known when only the reverse direction is solid", () => {
     const forward = new Map<string, WordStat>();
     const reverse = new Map<string, WordStat>([["cat", solid()]]);
-    expect(summarizePairProgress([{ id: "cat" }], forward, reverse)).toMatchObject({
+    expect(summarizePairProgress([{ id: "cat" }], forward, reverse)).toEqual({
+      total: 1,
       known: 1,
-      knownEarned: 1,
-      knownManual: 0,
       learning: 0,
       unpracticed: 0,
-    });
-  });
-
-  it("treats a practiced-but-manual word as known, not learning", () => {
-    const marked = withManual(missed(1), true, 2)!;
-    const forward = new Map<string, WordStat>([["dog", marked]]);
-    const reverse = new Map<string, WordStat>();
-    expect(summarizePairProgress([{ id: "dog" }], forward, reverse)).toMatchObject({
-      known: 1,
-      knownManual: 1,
-      knownEarned: 0,
-      learning: 0,
-      unpracticed: 0,
+      weak: 0,
     });
   });
 
@@ -86,8 +71,6 @@ describe("summarizePairProgress", () => {
       known: 0,
       learning: 0,
       unpracticed: 0,
-      knownManual: 0,
-      knownEarned: 0,
       weak: 0,
     });
   });
@@ -142,7 +125,7 @@ describe("hardestWords", () => {
   });
 
   it("breaks accuracy ties toward more misses", () => {
-    // Both 50%: x is 1/2 (excluded by floor), y is 2/4 (2 misses), z is 3/6 (3 misses)
+    // Both 50%: y is 2/4 (2 misses), z is 3/6 (3 misses)
     let y = missed(1);
     y = recordAttempt(y, true, 2);
     y = recordAttempt(y, false, 3);
@@ -186,8 +169,6 @@ describe("progressBarSegments / formatAccuracyPercent", () => {
         known: 5,
         learning: 3,
         unpracticed: 2,
-        knownManual: 1,
-        knownEarned: 4,
         weak: 2,
       }),
     ).toEqual({ known: 50, learning: 30, unpracticed: 20 });
@@ -197,8 +178,6 @@ describe("progressBarSegments / formatAccuracyPercent", () => {
         known: 0,
         learning: 0,
         unpracticed: 0,
-        knownManual: 0,
-        knownEarned: 0,
         weak: 0,
       }),
     ).toEqual({ known: 0, learning: 0, unpracticed: 0 });

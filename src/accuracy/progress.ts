@@ -1,12 +1,6 @@
 import { formText } from "../lib/deck";
 import type { Entry, LangCode } from "../types";
-import {
-  combinePairStat,
-  isKnownPair,
-  isManualPair,
-  isWeak,
-  type WordStat,
-} from "./stats";
+import { combinePairStat, isKnownPair, isWeak, type WordStat } from "./stats";
 
 /** Ignore one-off misses when ranking hardest words. */
 export const HARDEST_MIN_ATTEMPTS = 3;
@@ -16,16 +10,12 @@ export const HARDEST_LIMIT = 15;
 
 export type PairProgressCounts = {
   total: number;
-  /** Pair-known: manual mark OR last two combined answers correct. */
+  /** Pair-known via `isKnownPair` (answer-based; follows that helper's rule). */
   known: number;
   /** Practiced at least once on the unordered pair, but not known yet. */
   learning: number;
-  /** No attempts and not marked known. */
+  /** No attempts and not known. */
   unpracticed: number;
-  /** Known via the manual Mark known flag (either direction). */
-  knownManual: number;
-  /** Known from answering only (not manually marked). */
-  knownEarned: number;
   /** Combined-pair stats that fail the weak threshold. */
   weak: number;
 };
@@ -52,7 +42,7 @@ function pairStat(
 
 /**
  * Count known / learning / unpracticed for every card in the pair deck.
- * Uses the same pair-level known rule as sentence quiz (`isKnownPair`).
+ * Known status is delegated to `isKnownPair` so Progress tracks that helper.
  */
 export function summarizePairProgress(
   entries: readonly { id: string }[],
@@ -62,8 +52,6 @@ export function summarizePairProgress(
   let known = 0;
   let learning = 0;
   let unpracticed = 0;
-  let knownManual = 0;
-  let knownEarned = 0;
   let weak = 0;
 
   for (const entry of entries) {
@@ -75,8 +63,6 @@ export function summarizePairProgress(
 
     if (knownPair) {
       known += 1;
-      if (isManualPair(fwd, rev)) knownManual += 1;
-      else knownEarned += 1;
     } else if (attempts > 0) {
       learning += 1;
     } else {
@@ -91,8 +77,6 @@ export function summarizePairProgress(
     known,
     learning,
     unpracticed,
-    knownManual,
-    knownEarned,
     weak,
   };
 }

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { recordAttempt, withManual, type WordStat } from "../accuracy/stats";
+import { recordAttempt, type WordStat } from "../accuracy/stats";
 import type { Entry } from "../types";
 import { Progress } from "./Progress";
 
@@ -45,7 +45,10 @@ describe("Progress view", () => {
     expect(html).toContain("Total");
     expect(html).toContain("No practice yet");
     expect(html).toContain("Hardest words");
+    expect(html).toContain("comes from your answers");
     expect(html).not.toContain("Practice weak words");
+    expect(html).not.toContain("marked known");
+    expect(html).not.toContain("Mark known");
   });
 
   it("lists hardest words with accuracy and offers a weak-words shortcut", () => {
@@ -57,13 +60,11 @@ describe("Progress view", () => {
     const forward = new Map<string, WordStat>([
       ["hard", hard],
       ["known", solid(10)],
-      ["manual", withManual(undefined, true, 1)!],
     ]);
     const entries = [
       entry("hard", "cat", "kot"),
       entry("known", "dog", "pies"),
-      entry("manual", "bird", "ptak", true),
-      entry("fresh", "fish", "ryba"),
+      entry("fresh", "fish", "ryba", true),
     ];
 
     const html = renderToStaticMarkup(
@@ -84,8 +85,10 @@ describe("Progress view", () => {
     expect(html).toContain("25%");
     expect(html).toContain("1/4 correct");
     expect(html).toContain("weak");
-    expect(html).toContain("marked known");
-    expect(html).toContain("earned by answering");
+    expect(html).toContain("last two answers");
+    expect(html).not.toContain("marked known");
+    expect(html).not.toContain("earned by answering");
+    expect(html).not.toContain("Mark known");
     expect(html).not.toContain("No practice yet");
   });
 });
