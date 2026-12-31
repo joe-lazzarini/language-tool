@@ -69,6 +69,158 @@ describe("parseLangEntry", () => {
     expect(parsed?.formOfLemma).toBeUndefined();
   });
 
+  it("keeps citation glosses when a later heading is a homograph form-of", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Etymology 1===
+====Adjective====
+# [[brittle]], [[fragile]]
+===Etymology 2===
+====Noun====
+{{pl-head|noun form|kruch|g=m-in}}
+`,
+      "pl",
+    );
+    expect(parsed?.pos).toBe("adjective");
+    expect(parsed?.glosses).toEqual([{ text: "brittle" }, { text: "fragile" }]);
+    expect(parsed?.formOfLemma).toBeUndefined();
+  });
+
+  it("reads nested ## glosses and does not fall through to a later noun sense", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Adjective===
+# {{q|Modern Standard Polish}}
+## [[young]] {{gl|in the early part of life}}
+===Noun===
+# {{lb|pl|colloquial}} [[young boy]]
+`,
+      "pl",
+    );
+    expect(parsed?.pos).toBe("adjective");
+    expect(parsed?.glosses).toEqual([{ text: "young" }]);
+  });
+
+  it("merges noun+verb lemma glosses but skips a later form-of POS", () => {
+    const book = parseLangEntry(
+      `==English==
+===Noun===
+# [[book]] {{gl|bound pages}}
+===Verb===
+# to [[reserve]], to [[book]]
+`,
+      "en",
+    );
+    expect(book?.pos).toBe("noun");
+    expect(book?.glosses.map((row) => row.text)).toEqual(["book", "to reserve", "to book"]);
+    expect(book?.formOfLemma).toBeUndefined();
+
+    const casa = parseLangEntry(
+      `==Spanish==
+===Noun===
+# [[house]]
+===Verb===
+{{head|es|verb form}}
+# {{es-verb form of|casar}}
+`,
+      "es",
+    );
+    expect(casa?.pos).toBe("noun");
+    expect(casa?.glosses).toEqual([{ text: "house" }]);
+    expect(casa?.formOfLemma).toBeUndefined();
+  });
+
+  it("merges adjective+adverb lemma glosses but not adjective→noun nominalizations", () => {
+    const hard = parseLangEntry(
+      `==English==
+===Adjective===
+# [[hard]] {{gl|solid}}
+===Adverb===
+# [[hard]], [[heavily]]
+`,
+      "en",
+    );
+    expect(hard?.pos).toBe("adjective");
+    expect(hard?.glosses.map((row) => row.text)).toEqual(["hard", "heavily"]);
+
+    const dobry = parseLangEntry(
+      `==Polish==
+===Adjective===
+# {{q|of people}}
+## [[good]]
+===Noun===
+# {{lb|pl|education}} [[B]]
+`,
+      "pl",
+    );
+    expect(dobry?.pos).toBe("adjective");
+    expect(dobry?.glosses).toEqual([{ text: "good" }]);
+  });
+
+  it("does not treat a definition that mentions plural and of [[shirt]] as a form-of", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Noun===
+# [[dog]]
+===Noun===
+# {{lb|pl|Kielce|in the plural}} sewn-in strips on the shoulders of [[shirt]]s
+`,
+      "pl",
+    );
+    expect(parsed?.glosses).toEqual([{ text: "dog" }]);
+    expect(parsed?.formOfLemma).toBeUndefined();
+  });
+
+  it("reads nested ## under label-only parents and ignores later altform t= glosses", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Etymology 1===
+====Noun====
+# {{q|Modern Standard Polish}}
+## {{lb|pl|anatomy}} [[side]], [[flank]]
+## [[side]]
+# {{q|dialectal}}
+## [[way]]
+# {{lb|pl|obsolete}}
+## [[shaft]]
+# {{lb|pl|Middle Polish}}
+## [[man]]
+===Etymology 2===
+====Noun====
+# {{lb|pl|Kielce}} {{altform|pl|bąk|t=[[child]]}}
+`,
+      "pl",
+    );
+    expect(parsed?.pos).toBe("noun");
+    expect(parsed?.glosses.map((row) => row.text)).toEqual(["side", "flank"]);
+    expect(parsed?.formOfLemma).toBeUndefined();
+    expect(parsed?.glosses.map((row) => row.text.toLowerCase())).not.toContain("child");
+    expect(parsed?.glosses.map((row) => row.text.toLowerCase())).not.toContain("man");
+    expect(parsed?.glosses.map((row) => row.text.toLowerCase())).not.toContain("way");
+  });
+
+  it("follows altform to the lemma and never uses t= as a citation gloss", () => {
+    const onlyAlt = parseLangEntry(
+      `==Polish==
+===Noun===
+# {{lb|pl|Kielce}} {{altform|pl|bąk|t=[[child]]}}
+`,
+      "pl",
+    );
+    expect(onlyAlt?.glosses).toEqual([]);
+    expect(onlyAlt?.formOfLemma).toBe("bąk");
+
+    const markedOnly = parseLangEntry(
+      `==Polish==
+===Noun===
+# {{lb|pl|obsolete}}
+## [[shaft]] [[wall]]
+`,
+      "pl",
+    );
+    expect(markedOnly?.glosses.map((row) => row.text)).toEqual(["shaft", "wall"]);
+  });
+
   it("follows an inflected form back to the lemma", () => {
     expect(parseLangEntry(KOTY, "pl")?.formOfLemma).toBe("kot");
     expect(parseLangEntry(CATS, "en")?.formOfLemma).toBe("cat");

@@ -14,10 +14,13 @@ import {
   mergeEditsForItems,
   readBulkDraft,
   StorageQuotaError,
+  withLemmaAnswers,
+  withTranslationAnswers,
   writeBulkDraft,
   type BulkImportDraft,
   type BulkRowEdit,
 } from "../lib/bulkDraft";
+import { expandAcceptedAnswers } from "../lib/forms";
 import {
   commitBulkSelection,
   groupItemsByStatus,
@@ -151,7 +154,12 @@ export function ImportWords({
         targetOf(current.pair, current.source),
       );
       const nextEdit = { ...prev, ...patch };
-      if ("lemma" in patch || "translation" in patch) {
+      if (
+        "lemma" in patch ||
+        "translation" in patch ||
+        "lemmaAnswers" in patch ||
+        "translationAnswers" in patch
+      ) {
         const item = current.items.find((row) => row.key === key);
         if (item && nextEdit.selected && !rowIsSelectable(item, nextEdit)) {
           nextEdit.selected = false;
@@ -625,33 +633,80 @@ export function ImportWords({
                                 <input
                                   className="textin"
                                   value={edit.lemma}
-                                  onChange={(event) => setEdit(item.key, { lemma: event.target.value })}
-                                  disabled={status === "skipped"}
-                                />
-                              </label>
-                              <label className="field">
-                                <span className="label">{languageName(target)}</span>
-                                <input
-                                  className="textin"
-                                  value={edit.translation}
                                   onChange={(event) => {
-                                    const translation = event.target.value;
-                                    const next = { ...edit, translation };
-                                    setEdit(item.key, {
-                                      translation,
-                                      selected:
-                                        edit.selected ||
-                                        (item.status === "needs-translation" && rowIsComplete(next)),
-                                    });
+                                    const lemma = event.target.value;
+                                    const answers = expandAcceptedAnswers([{ text: lemma }]);
+                                    setEdit(
+                                      item.key,
+                                      withLemmaAnswers(
+                                        { ...edit, lemma },
+                                        answers.length > 0 ? answers : [{ text: lemma }],
+                                      ),
+                                    );
                                   }}
                                   disabled={status === "skipped"}
-                                  placeholder={
-                                    status === "needs-translation" || status === "unrecognized"
-                                      ? "Add translation"
-                                      : undefined
-                                  }
                                 />
                               </label>
+                              <div className="field">
+                                <span className="label">{languageName(target)}</span>
+                                <ul className="import-answers">
+                                  {(edit.translationAnswers?.length
+                                    ? edit.translationAnswers
+                                    : [{ text: edit.translation }]
+                                  ).map((row, index, rows) => (
+                                    <li key={`${item.key}-tr-${index}`}>
+                                      <input
+                                        className="textin"
+                                        aria-label={`${languageName(target)} answer ${index + 1} for ${edit.lemma || item.lemma}`}
+                                        value={row.text}
+                                        disabled={status === "skipped"}
+                                        placeholder={
+                                          (status === "needs-translation" || status === "unrecognized") &&
+                                          index === 0
+                                            ? "Add translation"
+                                            : "Accepted answer"
+                                        }
+                                        onChange={(event) => {
+                                          const typed = event.target.value;
+                                          const split =
+                                            /[/;,]/.test(typed) ? expandAcceptedAnswers([{ text: typed }]) : [];
+                                          const replacement =
+                                            split.length > 1 ? split : [{ ...row, text: typed }];
+                                          const nextRows = [
+                                            ...rows.slice(0, index),
+                                            ...replacement,
+                                            ...rows.slice(index + 1),
+                                          ];
+                                          const next = withTranslationAnswers(edit, nextRows);
+                                          setEdit(item.key, {
+                                            ...next,
+                                            selected:
+                                              edit.selected ||
+                                              (item.status === "needs-translation" && rowIsComplete(next)),
+                                          });
+                                        }}
+                                      />
+                                    </li>
+                                  ))}
+                                </ul>
+                                {status !== "skipped" ? (
+                                  <button
+                                    type="button"
+                                    className="secondary slim"
+                                    onClick={() =>
+                                      setEdit(
+                                        item.key,
+                                        withTranslationAnswers(edit, [
+                                          ...(edit.translationAnswers ?? [{ text: edit.translation }]),
+                                          { text: "" },
+                                        ]),
+                                      )
+                                    }
+                                  >
+                                    Add answer
+                                  </button>
+                                ) : null}
+                              </div>
                               {item.reason ? <p className="hint">{item.reason}</p> : null}
                               {item.surfaces.length > 1 ? (
                                 <p className="hint">From: {item.surfaces.join(", ")}</p>
@@ -714,12 +769,20 @@ export function testCreateImportedWord(
   pos = "noun",
 ): CustomWord {
   const target = targetOf(pair, source);
+  const targetAnswers = translation
+    .split(/[/;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((text) => ({ text }));
   return createCustomWord({
     pos,
     pair,
     forms: {
       [source]: { text: lemma, accepted: [{ text: lemma }] },
-      [target]: { text: translation, accepted: [{ text: translation }] },
+      [target]: {
+        text: targetAnswers.map((item) => item.text).join(" / ") || translation,
+        accepted: targetAnswers.length > 0 ? targetAnswers : [{ text: translation }],
+      },
     } as CustomWord["forms"],
   });
 }
