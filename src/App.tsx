@@ -2,6 +2,7 @@ import { FormEvent, useDeferredValue, useEffect, useMemo, useRef, useState } fro
 import { AccountBar } from "./components/AccountBar";
 import { AddWord } from "./components/AddWord";
 import { AnswerReveal } from "./components/AnswerReveal";
+import { formatWeekGoalLine } from "./components/GoalPanel";
 import { Progress } from "./components/Progress";
 import { SpecialKeys } from "./components/SpecialKeys";
 import { WordList } from "./components/WordList";
@@ -51,6 +52,8 @@ import {
   weakCount,
 } from "./accuracy/stats";
 import { useAccuracy } from "./accuracy/useAccuracy";
+import { isActiveGoal } from "./plan/goals";
+import { buildPlanReport } from "./plan/report";
 import { usePlan } from "./plan/usePlan";
 import { applyAdvanceKey, keyTargetKind, releaseAdvanceKey, type AdvanceKeyHold } from "./lib/advanceKey";
 import { isComposingKeyEvent, shouldBlockGradeOrAdvance } from "./lib/ime";
@@ -164,6 +167,7 @@ export function Home({
   otherPairs,
   weakInBand,
   sentence,
+  weekGoalLine,
   onStart,
   onAdd,
   onList,
@@ -184,6 +188,7 @@ export function Home({
     ready: number;
     unlockHint: string;
   };
+  weekGoalLine?: string | null;
   onStart: () => void;
   onAdd: () => void;
   onList: () => void;
@@ -248,6 +253,7 @@ export function Home({
             Progress
           </button>
         </div>
+        {weekGoalLine ? <p className="hint progress-week-line">{weekGoalLine}</p> : null}
 
         <SentenceCard
           from={settings.from}
@@ -802,6 +808,14 @@ export function App() {
   const accuracy = useAccuracy(wordsApi.account?.uid ?? null);
   const plan = usePlan(wordsApi.account?.uid ?? null);
 
+  // After remote accuracy/ledger merges, stamp learnedAt for rows that are
+  // currently learned on the combined pair but still have learnedAt = -1.
+  useEffect(() => {
+    plan.reconcileAll(accuracy.read);
+    // plan / accuracy.read are stable enough across a revision; re-run only on bumps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accuracy.revision, plan.revision]);
+
   useEffect(() => {
     function onHash() {
       if (sentenceHash()) {
@@ -942,6 +956,36 @@ export function App() {
     () => weakCount(rangeBand, accuracy.read(deferredFrom, deferredTo)),
     [rangeBand, accuracy.read, accuracy.revision, deferredFrom, deferredTo],
   );
+  const deckPairEntries = useMemo(
+    () => entriesForPair(entries, settings.from, settings.to),
+    [entries, settings.from, settings.to],
+  );
+  const planGoalRaw = plan.readGoal(settings.from, settings.to);
+  const planGoal = isActiveGoal(planGoalRaw) ? planGoalRaw : undefined;
+  const planReport = useMemo(
+    () =>
+      buildPlanReport({
+        goal: planGoalRaw,
+        pairWords,
+        deckEntries: deckPairEntries,
+        ledger: plan.readLedger(settings.from, settings.to),
+        forward: accuracy.read(settings.from, settings.to),
+        reverse: accuracy.read(settings.to, settings.from),
+        now: Date.now(),
+      }),
+    // accuracy/plan revision + pair identity drive refreshes without remounting Progress.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      planGoalRaw,
+      pairWords,
+      deckPairEntries,
+      settings.from,
+      settings.to,
+      accuracy.revision,
+      plan.revision,
+    ],
+  );
+  const weekGoalLine = planGoal ? formatWeekGoalLine(planReport) : null;
 
   /** Reverse-direction stats only matter for All-focus novelty weighting. */
   function selectOptionsFor(next: Settings) {
@@ -1005,6 +1049,7 @@ export function App() {
       <div className="shell">
         {error && <p className="banner">{error}</p>}
         {accuracy.error && <p className="banner">{accuracy.error}</p>}
+        {plan.error && <p className="banner">{plan.error}</p>}
         {!session && (
           <AccountBar
             configured={wordsApi.configured}
@@ -1028,6 +1073,7 @@ export function App() {
             otherPairs={otherPairs}
             weakInBand={weakInBand}
             sentence={sentenceStatus}
+            weekGoalLine={weekGoalLine}
             onStart={start}
             onSentence={openSentence}
             onAdd={() => {
@@ -1084,12 +1130,16 @@ export function App() {
         {!session && screen === "progress" && (
           pairReady ? (
             <Progress
-              key={`progress-${unorderedPairKey}-${accuracy.revision}`}
+              key={`progress-${unorderedPairKey}`}
               entries={sentenceEntries}
               from={settings.from}
               to={settings.to}
               forward={accuracy.read(settings.from, settings.to)}
               reverse={accuracy.read(settings.to, settings.from)}
+              planReport={planReport}
+              goal={planGoal}
+              onSetGoal={(input) => plan.setGoal(settings.from, settings.to, input)}
+              onRemoveGoal={() => plan.removeGoal(settings.from, settings.to)}
               onPracticeWeak={() => {
                 const next: Settings = { ...settings, focus: "weak", mode: "quiz", range: "all" };
                 setSettings(next);

@@ -7,7 +7,10 @@ import {
 } from "../accuracy/progress";
 import type { WordStat } from "../accuracy/stats";
 import { pairNames, type LangCode } from "../lib/languages";
+import type { GoalInput } from "../plan/goals";
+import type { Goal, PlanReport } from "../plan/types";
 import type { Entry } from "../types";
+import { GoalPanel } from "./GoalPanel";
 
 function CountTile({ label, value, tone }: { label: string; value: number; tone?: "known" | "learning" | "fresh" }) {
   return (
@@ -50,6 +53,10 @@ export function Progress({
   to,
   forward,
   reverse,
+  planReport,
+  goal,
+  onSetGoal,
+  onRemoveGoal,
   onPracticeWeak,
   onBack,
 }: {
@@ -58,6 +65,10 @@ export function Progress({
   to: LangCode;
   forward: ReadonlyMap<string, WordStat>;
   reverse: ReadonlyMap<string, WordStat>;
+  planReport: PlanReport;
+  goal: Goal | undefined;
+  onSetGoal: (input: GoalInput) => Goal | null;
+  onRemoveGoal: () => void;
   onPracticeWeak?: () => void;
   onBack: () => void;
 }) {
@@ -78,6 +89,8 @@ export function Progress({
       </header>
 
       <section className="panel">
+        <GoalPanel goal={goal} report={planReport} onSetGoal={onSetGoal} onRemoveGoal={onRemoveGoal} />
+
         <div className="progress-summary">
           <div className="progress-tiles" role="group" aria-label="Word counts">
             <CountTile label="Known" value={counts.known} tone="known" />

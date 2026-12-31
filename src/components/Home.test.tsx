@@ -144,6 +144,20 @@ describe("Home practice source", () => {
     expect(opens).toEqual(["progress"]);
   });
 
+  it("shows a compact this-week goal line near Progress when a goal exists", () => {
+    const { container } = renderHome({
+      weekGoalLine: "This week: added 3/10, learned 2/10",
+    });
+    expect(container.querySelector(".progress-week-line")?.textContent).toBe(
+      "This week: added 3/10, learned 2/10",
+    );
+  });
+
+  it("hides the this-week goal line when there is no goal", () => {
+    const { container } = renderHome({ weekGoalLine: null });
+    expect(container.querySelector(".progress-week-line")).toBeNull();
+  });
+
   it("exposes Newer words bias next to study options", () => {
     const changes: string[] = [];
     const { container } = renderHome({

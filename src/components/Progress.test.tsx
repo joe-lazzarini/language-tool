@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { recordAttempt, type WordStat } from "../accuracy/stats";
+import type { PlanReport } from "../plan/types";
 import type { Entry } from "../types";
 import { Progress } from "./Progress";
 
@@ -25,19 +26,47 @@ function missed(now = 1): WordStat {
   return recordAttempt(undefined, false, now);
 }
 
+const emptyPlan: PlanReport = {
+  state: "none",
+  week: {
+    start: "2026-06-15",
+    end: "2026-06-21",
+    added: { done: 0 },
+    learned: { done: 0 },
+  },
+  overall: {
+    added: 0,
+    learned: 0,
+    slipped: 0,
+    learnedBeforeGoal: 0,
+    paceDelta: 0,
+  },
+};
+
+function renderProgress(extra: Partial<Parameters<typeof Progress>[0]> = {}) {
+  return renderToStaticMarkup(
+    <Progress
+      entries={[entry("a", "cat", "kot"), entry("b", "dog", "pies")]}
+      from="en"
+      to="pl"
+      forward={new Map()}
+      reverse={new Map()}
+      planReport={emptyPlan}
+      goal={undefined}
+      onSetGoal={() => null}
+      onRemoveGoal={() => undefined}
+      onBack={() => undefined}
+      {...extra}
+    />,
+  );
+}
+
 describe("Progress view", () => {
-  it("shows pair counts, the stacked bar legend, and an empty practice state", () => {
-    const html = renderToStaticMarkup(
-      <Progress
-        entries={[entry("a", "cat", "kot"), entry("b", "dog", "pies")]}
-        from="en"
-        to="pl"
-        forward={new Map()}
-        reverse={new Map()}
-        onBack={() => undefined}
-      />,
-    );
+  it("shows the goal panel, pair counts, stacked bar legend, and empty practice state", () => {
+    const html = renderProgress();
     expect(html).toContain("Progress");
+    expect(html).toContain("Goal");
+    expect(html).toContain("Set a goal");
     expect(html).toContain("English–Polish");
     expect(html).toContain("Known");
     expect(html).toContain("Learning");
@@ -67,17 +96,11 @@ describe("Progress view", () => {
       entry("fresh", "fish", "ryba", true),
     ];
 
-    const html = renderToStaticMarkup(
-      <Progress
-        entries={entries}
-        from="en"
-        to="pl"
-        forward={forward}
-        reverse={new Map()}
-        onPracticeWeak={() => undefined}
-        onBack={() => undefined}
-      />,
-    );
+    const html = renderProgress({
+      entries,
+      forward,
+      onPracticeWeak: () => undefined,
+    });
 
     expect(html).toContain("Practice weak words");
     expect(html).toContain("cat");

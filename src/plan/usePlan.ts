@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { combinePairStat, type WordStat } from "../accuracy/stats";
+import type { WordStat } from "../accuracy/stats";
 import { createFlushQueue } from "../accuracy/schedule";
 import type { LangCode } from "../lib/languages";
-import { createGoal, planPairKey, tombstoneGoal, type GoalInput } from "./goals";
-import { observeAnswer, putLedgerWord, reconcile } from "./ledger";
+import { createGoal, parsePlanPairKey, planPairKey, tombstoneGoal, type GoalInput } from "./goals";
+import { observeAnswer, putLedgerWord, reconcileLedgerDoc } from "./ledger";
 import { loadRemotePlan, mergeRemotePlan, persistRemoteGoal, persistRemoteLedger } from "./remote";
 import { readPlanStore, writePlanStore } from "./storage";
 import type { Goal, LedgerDoc, PlanStore } from "./types";
@@ -161,24 +161,26 @@ export function usePlan(uid: string | null) {
     if (!key) return;
     const current = storeRef.current.ledgers[key];
     if (!current) return;
-    let changed = false;
-    const words = { ...current.words };
-    for (const [id, tuple] of Object.entries(current.words)) {
-      const pair = combinePairStat(forward.get(id), reverse.get(id));
-      const nextTuple = reconcile(tuple, pair);
-      if (nextTuple[0] !== tuple[0] || nextTuple[1] !== tuple[1]) {
-        words[id] = nextTuple;
-        changed = true;
-      }
-    }
-    if (!changed) return;
-    const doc: LedgerDoc = { words, updatedAt: new Date().toISOString() };
+    const doc = reconcileLedgerDoc(current, forward, reverse);
+    if (!doc) return;
     persistLocal({
       ...storeRef.current,
       ledgers: { ...storeRef.current.ledgers, [key]: doc },
     });
     if (uidRef.current) {
       queueRef.current.schedule(`ledger:${key}`, { kind: "ledger", from, to, doc });
+    }
+  }
+
+  /**
+   * After remote accuracy or ledger merges, stamp learnedAt for rows that are
+   * currently learned on the combined pair but still have learnedAt = -1.
+   */
+  function reconcileAll(read: (from: LangCode, to: LangCode) => ReadonlyMap<string, WordStat>) {
+    for (const key of Object.keys(storeRef.current.ledgers)) {
+      const pair = parsePlanPairKey(key);
+      if (!pair) continue;
+      reconcilePair(pair[0], pair[1], read(pair[0], pair[1]), read(pair[1], pair[0]));
     }
   }
 
@@ -216,6 +218,7 @@ export function usePlan(uid: string | null) {
   return {
     observeAnswer: observe,
     reconcilePair,
+    reconcileAll,
     readLedger,
     readGoal,
     setGoal,
