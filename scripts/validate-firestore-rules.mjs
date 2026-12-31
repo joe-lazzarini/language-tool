@@ -33,21 +33,6 @@ function freePort() {
   });
 }
 
-async function ensurePackage(spec) {
-  // "@scope/name@version" → "@scope/name"; "name@version" → "name"
-  const bare = spec.startsWith("@")
-    ? spec.split("@").slice(0, 2).join("@")
-    : spec.split("@")[0];
-  try {
-    require.resolve(join(bare, "package.json"));
-    return bare;
-  } catch {
-    await run("npm", ["install", "--no-save", "--no-package-lock", "--legacy-peer-deps", spec]);
-    require.resolve(join(bare, "package.json"));
-    return bare;
-  }
-}
-
 function run(cmd, args, opts = {}) {
   return new Promise((resolveRun, reject) => {
     const child = spawn(cmd, args, { stdio: "inherit", ...opts });
@@ -65,6 +50,24 @@ function accuracyPayload(wordCount) {
     words[`w-${i}`] = [1, 1, 100, 1, 1, 0];
   }
   return { words, updatedAt: "2026-06-01T00:00:00.000Z" };
+}
+
+function progressPayload(wordCount) {
+  const words = {};
+  for (let i = 0; i < wordCount; i += 1) {
+    words[`w-${i}`] = [1_700_000_000_000, -1];
+  }
+  return { words, updatedAt: "2026-06-01T00:00:00.000Z" };
+}
+
+function goalPayload(extra = {}) {
+  return {
+    kind: "weekly",
+    target: 10,
+    startDay: "2026-01-01",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    ...extra,
+  };
 }
 
 function wordPayload(id) {
@@ -96,6 +99,9 @@ async function main() {
   assert(rules.includes("data.words.size() <= 1500"), "per-doc cap must stay 1500");
   assert(rules.includes("match /users/{userId}/wordPacks/{packId}"), "rules must keep wordPacks");
   assert(rules.includes("data.words.size() <= 500"), "word pack key cap must stay 500");
+  assert(rules.includes("match /users/{userId}/goals/{pairId}"), "rules must allow goals");
+  assert(rules.includes("match /users/{userId}/progress/{docId}"), "rules must allow progress");
+  assert(rules.includes("^[a-z]{2}_[a-z]{2}_[0-7]$"), "progress shards are 0..7");
 
   // v4 peers firebase ^11 (this app); v5+/v6 need newer firebase majors.
   // Install both in one shot — a second npm install can prune the first package.
@@ -218,6 +224,20 @@ async function main() {
       await testing.assertFails(getDoc(doc(bobDb, "users/alice/wordPacks/0")));
       await testing.assertFails(setDoc(doc(bobDb, "users/alice/wordPacks/1"), packPayload(1)));
       await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/words/custom-legacy"), wordPayload("custom-legacy")));
+
+      await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/goals/de_en"), goalPayload()));
+      await testing.assertSucceeds(
+        setDoc(
+          doc(aliceDb, "users/alice/goals/de_en"),
+          goalPayload({ removed: true, kind: "total", endDay: "2026-12-31" }),
+        ),
+      );
+      await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/progress/de_en_3"), progressPayload(2)));
+      await testing.assertFails(setDoc(doc(aliceDb, "users/alice/goals/en_de"), goalPayload())); // a < b required
+      await testing.assertFails(setDoc(doc(aliceDb, "users/alice/progress/de_en_8"), progressPayload(1)));
+      await testing.assertFails(setDoc(doc(aliceDb, "users/alice/progress/de_en_0"), progressPayload(1501)));
+      await testing.assertFails(getDoc(doc(bobDb, "users/alice/goals/de_en")));
+      await testing.assertFails(setDoc(doc(bobDb, "users/alice/progress/de_en_1"), progressPayload(1)));
 
       console.log("firestore.rules emulator checks passed");
     } finally {
