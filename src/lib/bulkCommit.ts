@@ -1,9 +1,10 @@
 import type { BulkItem } from "../bulk/types";
 import { findDraftDuplicate } from "./duplicates";
-import { finalizeLanguage } from "./forms";
+import { expandAcceptedAnswers, finalizePairForms, splitAnswerList } from "./forms";
 import { createCustomWord, type CustomWord } from "./customWords";
 import type { LangCode, LangPair } from "./languages";
-import type { BulkRowEdit } from "./bulkDraft";
+import { joinAnswerTexts, type BulkRowEdit } from "./bulkDraft";
+import type { AcceptedAnswer } from "../types";
 
 export type BulkCommitResult = {
   words: CustomWord[];
@@ -16,9 +17,39 @@ function targetOf(pair: LangPair, source: LangCode): LangCode {
   return pair[0] === source ? pair[1] : pair[0];
 }
 
+function filledAnswers(rows: AcceptedAnswer[] | undefined): AcceptedAnswer[] {
+  return expandAcceptedAnswers(rows ?? []).filter((row) => row.text.trim());
+}
+
+function answersFromEdit(
+  edit: BulkRowEdit,
+  item: BulkItem,
+  lang: LangCode,
+  side: "lemma" | "translation",
+): AcceptedAnswer[] {
+  const edited = filledAnswers(side === "lemma" ? edit.lemmaAnswers : edit.translationAnswers);
+  if (edited.length > 0) return edited;
+
+  const typed = (side === "lemma" ? edit.lemma : edit.translation).trim();
+  const form = item.forms[lang];
+  if (form?.accepted.length) {
+    const joined = joinAnswerTexts(form.accepted);
+    if (!typed || typed === form.text.trim() || typed === joined) {
+      return form.accepted.map((item) => ({ ...item }));
+    }
+  }
+  const split = splitAnswerList(typed);
+  if (split.length > 0) return split;
+  return typed ? [{ text: typed }] : [];
+}
+
 /** Both sides filled after edits — ready to select / save. */
 export function rowIsComplete(edit: BulkRowEdit): boolean {
-  return Boolean(edit.lemma.trim() && edit.translation.trim());
+  const lemmaFilled =
+    Boolean(edit.lemma.trim()) || filledAnswers(edit.lemmaAnswers).length > 0;
+  const translationFilled =
+    Boolean(edit.translation.trim()) || filledAnswers(edit.translationAnswers).length > 0;
+  return lemmaFilled && translationFilled;
 }
 
 /**
@@ -48,6 +79,8 @@ export function selectedCount(
 /**
  * Build CustomWord cards for the checked rows. Rechecks duplicates against
  * existing My words and against earlier rows in this batch. createdAt is save time.
+ * Uses the same lookup-form mapping as Add a word: each translation is its own
+ * accepted answer.
  */
 export function commitBulkSelection(input: {
   items: BulkItem[];
@@ -72,17 +105,24 @@ export function commitBulkSelection(input: {
       continue;
     }
 
-    const sourceForm = finalizeLanguage(edit.lemma, [{ text: edit.lemma }]);
-    const targetForm = finalizeLanguage(edit.translation, [{ text: edit.translation }]);
-    if (!sourceForm || !targetForm) {
+    const sourceAnswers = answersFromEdit(edit, item, input.source, "lemma");
+    const targetAnswers = answersFromEdit(edit, item, target, "translation");
+    const sourceDisplay = edit.lemma.trim() || sourceAnswers[0]?.text || "";
+    const targetDisplay =
+      edit.translation.trim() || joinAnswerTexts(targetAnswers) || targetAnswers[0]?.text || "";
+
+    const forms = finalizePairForms(
+      {
+        [input.source]: { text: sourceDisplay, accepted: sourceAnswers },
+        [target]: { text: targetDisplay, accepted: targetAnswers },
+      },
+      input.pair,
+    ) as CustomWord["forms"];
+
+    if (!forms[input.source] || !forms[target]) {
       incomplete += 1;
       continue;
     }
-
-    const forms = {
-      [input.source]: sourceForm,
-      [target]: targetForm,
-    } as CustomWord["forms"];
 
     const dup = findDraftDuplicate({
       forms,
