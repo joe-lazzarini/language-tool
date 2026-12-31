@@ -20,3 +20,18 @@ describe("firestore accuracy rules", () => {
     expect(rules).not.toMatch(/words\.size\(\)\s*<=\s*5000/);
   });
 });
+
+describe("firestore word pack rules", () => {
+  const rules = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
+
+  it("isolates wordPacks, keeps legacy words, and caps pack size", () => {
+    expect(rules).toContain("match /users/{userId}/wordPacks/{packId}");
+    expect(rules).toContain("match /users/{userId}/words/{wordId}");
+    expect(rules).toContain("isWordPack(request.resource.data)");
+    expect(rules).toContain("isWordPackMeta(request.resource.data)");
+    expect(rules).toContain("data.words.size() <= 500");
+    expect(rules).toContain("request.resource.size() < 900000");
+    expect(rules).toContain("packId == 'meta'");
+    expect(rules).toContain("packId.matches('^[0-9]+$')");
+  });
+});

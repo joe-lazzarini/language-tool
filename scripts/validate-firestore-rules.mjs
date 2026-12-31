@@ -67,10 +67,35 @@ function accuracyPayload(wordCount) {
   return { words, updatedAt: "2026-06-01T00:00:00.000Z" };
 }
 
+function wordPayload(id) {
+  return {
+    id,
+    pos: "noun",
+    pair: ["en", "pl"],
+    forms: {
+      en: { text: "cat", accepted: [{ text: "cat" }] },
+      pl: { text: "kot", accepted: [{ text: "kot" }] },
+    },
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+  };
+}
+
+function packPayload(count) {
+  const words = {};
+  for (let i = 0; i < count; i += 1) {
+    const id = `custom-${i}`;
+    words[id] = wordPayload(id);
+  }
+  return { words, updatedAt: "2026-06-01T00:00:00.000Z" };
+}
+
 async function main() {
   const rules = readFileSync(rulesPath, "utf8");
   assert(rules.includes("^[a-z]{2}_[a-z]{2}(_[1-7])?$"), "rules must allow shard ids");
   assert(rules.includes("data.words.size() <= 1500"), "per-doc cap must stay 1500");
+  assert(rules.includes("match /users/{userId}/wordPacks/{packId}"), "rules must keep wordPacks");
+  assert(rules.includes("data.words.size() <= 500"), "word pack key cap must stay 500");
 
   // v4 peers firebase ^11 (this app); v5+/v6 need newer firebase majors.
   // Install both in one shot — a second npm install can prune the first package.
@@ -179,6 +204,20 @@ async function main() {
       await testing.assertFails(setDoc(doc(aliceDb, "users/alice/accuracy/en_en"), accuracyPayload(1)));
       await testing.assertFails(getDoc(doc(bobDb, "users/alice/accuracy/en_pl")));
       await testing.assertFails(setDoc(doc(bobDb, "users/alice/accuracy/en_pl_1"), accuracyPayload(1)));
+
+      await testing.assertSucceeds(
+        setDoc(doc(aliceDb, "users/alice/wordPacks/meta"), { shardCount: 16, schemaVersion: 1 }),
+      );
+      await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/wordPacks/0"), packPayload(2)));
+      await testing.assertSucceeds(getDoc(doc(aliceDb, "users/alice/wordPacks/0")));
+      await testing.assertFails(setDoc(doc(aliceDb, "users/alice/wordPacks/0"), packPayload(501)));
+      await testing.assertFails(
+        setDoc(doc(aliceDb, "users/alice/wordPacks/meta"), { shardCount: 16, schemaVersion: 2 }),
+      );
+      await testing.assertFails(setDoc(doc(aliceDb, "users/alice/wordPacks/not-a-shard"), packPayload(1)));
+      await testing.assertFails(getDoc(doc(bobDb, "users/alice/wordPacks/0")));
+      await testing.assertFails(setDoc(doc(bobDb, "users/alice/wordPacks/1"), packPayload(1)));
+      await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/words/custom-legacy"), wordPayload("custom-legacy")));
 
       console.log("firestore.rules emulator checks passed");
     } finally {

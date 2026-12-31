@@ -1,4 +1,4 @@
-import { firebaseConfigFrom } from "../lib/firebaseConfig";
+import { openFirestoreFromEnv, type FirestoreContext } from "../lib/firestoreClient";
 import { parseAccuracyDocData, type AccuracyStore } from "./storage";
 import {
   docToStats,
@@ -13,19 +13,6 @@ import {
   type AccuracyDoc,
   type WordStat,
 } from "./stats";
-
-type FirestoreModule = typeof import("firebase/firestore");
-
-async function context(): Promise<{ db: import("firebase/firestore").Firestore; firestore: FirestoreModule } | null> {
-  const config = firebaseConfigFrom(import.meta.env);
-  if (!config) return null;
-  const [{ getApp, getApps, initializeApp }, firestore] = await Promise.all([
-    import("firebase/app"),
-    import("firebase/firestore"),
-  ]);
-  const app = getApps().length > 0 ? getApp() : initializeApp(config);
-  return { db: firestore.getFirestore(app), firestore };
-}
 
 export type RemoteAccuracyPlan = {
   /** Docs to setDoc (non-empty, content changed vs existing). */
@@ -180,7 +167,7 @@ export function coalesceRemoteAccuracyStore(
 }
 
 export async function loadRemoteAccuracy(uid: string): Promise<AccuracyStore> {
-  const ctx = await context();
+  const ctx = await openFirestoreFromEnv();
   if (!ctx) return {};
   const snap = await ctx.firestore.getDocs(ctx.firestore.collection(ctx.db, "users", uid, "accuracy"));
   const raw: Record<string, AccuracyDoc> = {};
@@ -194,7 +181,7 @@ export async function loadRemoteAccuracy(uid: string): Promise<AccuracyStore> {
 }
 
 async function loadExistingDirectionDocs(
-  ctx: { db: import("firebase/firestore").Firestore; firestore: FirestoreModule },
+  ctx: FirestoreContext,
   uid: string,
   dir: string,
 ): Promise<Record<string, AccuracyDoc | undefined>> {
@@ -211,7 +198,7 @@ async function loadExistingDirectionDocs(
 }
 
 export async function persistRemoteAccuracy(uid: string, dir: string, doc: AccuracyDoc): Promise<void> {
-  const ctx = await context();
+  const ctx = await openFirestoreFromEnv();
   if (!ctx) return;
   if (!parseDirKey(dir)) return;
 
