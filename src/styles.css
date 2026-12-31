@@ -393,6 +393,82 @@ a {
   background: var(--bad-bg);
 }
 
+.flip-scene {
+  perspective: 1200px;
+}
+
+.flip-card {
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.flip-inner {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.45s ease;
+}
+
+.flip-card.is-flipped .flip-inner {
+  transform: rotateY(180deg);
+}
+
+.flip-face {
+  grid-area: 1 / 1;
+  padding: 28px 22px 24px;
+  min-height: 220px;
+  background: var(--cream);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-back {
+  transform: rotateY(180deg);
+}
+
+.flip-card.ok .flip-face {
+  background: var(--ok-bg);
+}
+
+.flip-card.bad .flip-face {
+  background: var(--bad-bg);
+}
+
+.flip-card.open .flip-back {
+  background: var(--cream);
+}
+
+.flip-back .feedback {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip-inner {
+    transition: none;
+    transform: none;
+  }
+
+  .flip-card.is-flipped .flip-inner {
+    transform: none;
+  }
+
+  .flip-back {
+    transform: none;
+  }
+
+  .flip-card:not(.is-flipped) .flip-back,
+  .flip-card.is-flipped .flip-front {
+    visibility: hidden;
+  }
+}
+
 .feedback {
   margin-top: 18px;
   padding-top: 16px;
@@ -526,6 +602,10 @@ a {
   grid-column: 1 / -1;
   display: grid;
   gap: 6px;
+}
+
+.next-row .secondary {
+  justify-self: stretch;
 }
 
 .advance-hint,
@@ -1307,6 +1387,15 @@ button.linkish {
     padding: 22px 16px;
   }
 
+  .flip-card {
+    padding: 0;
+  }
+
+  .flip-face {
+    min-height: 200px;
+    padding: 22px 16px;
+  }
+
   .actions {
     grid-template-columns: 1fr;
   }
@@ -1326,5 +1415,20 @@ button.linkish {
 
   .sentence-card {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 360px) {
+  .page {
+    padding: 12px 10px 24px;
+  }
+
+  .flip-face {
+    min-height: 180px;
+    padding: 18px 14px;
+  }
+
+  .prompt {
+    font-size: clamp(1.7rem, 9vw, 2.4rem);
   }
 }

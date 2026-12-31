@@ -7,7 +7,7 @@ One concept per card. Citation form for open-class words: nominative singular no
 ## What you can do
 
 - **Quiz mode** (default): type every answer; skip counts as incorrect; score and missed-word review at the end.
-- **Study mode**: type to check, or reveal the answer without scoring.
+- **Study mode**: type to check, or flip the card to see the translation without scoring. Tap the card, use **Flip**, or press Space / Enter when you are not typing in the answer box. Flip again to return to the prompt. Moving to the next card shows the front. A wrong typed answer still asks you to retype the correct form before continuing.
 - **Focus:** All, or Weak words. Weak words are the ones you miss in this direction (lifetime or recent accuracy under 60%). A short round uses those first and fills with new cards when there are not enough. Choosing every card in the band keeps only the weak ones. With no misses recorded yet, the round still uses the whole band.
 - **Progress:** a home-screen view for the selected language pair. Counts **Known** (via `isKnownPair` — last two combined answers correct), **Learning** (practiced but not known), **Not yet practiced**, and **Total**, with a stacked bar. **Hardest words** ranks by lowest combined-pair accuracy (minimum 3 attempts; ties break toward more misses) and flags weak words; a shortcut starts a Weak words quiz on the full pair deck. Custom words are included without double-counting overlaps with the built-in deck.
 - **Sentence quiz:** a separate card and screen (`#sentence`). Once you know enough words for the language pair, it **composes** grammatical sentences from those words (varying structure with your vocabulary size and accuracy) and asks you to translate them. Practice in either direction feeds one combined score for the unordered pair (attempts, correct counts, and recent streak are merged at read time); the usual known/weak thresholds apply to that combined score. Per-direction docs stay separate. Function words and morphology rules stay in the client, so the sentences stay grammatical offline.
@@ -48,7 +48,7 @@ The app is a Vite + React static site. GitHub Actions builds `dist/` and publish
 
 Open **Sentence quiz** on the home screen. Sentences are composed from **your study vocabulary** for the pair (deck cards plus add-a-word), restricted to words whose combined pair score is known and not weak. Structure varies — attributive adjectives, coordination, subordination, negation, questions, tense, prepositional phrases — and scales with how many eligible words you know and how accurate you are. Four distinct sentences unlock a round of up to eight. The home card shows how many words are known for the pair when locked.
 
-A word’s combined pair score counts as known when the last two graded answers across the merged recent window were correct (one Known/Learning status per pair). Weak for sentences means under 60% on that combined score. Flashcard **Weak words** focus still uses only the selected direction. Quiz and study checks are graded attempts; a quiz skip counts as a miss; a study reveal does not. Sentence-quiz answers do not change word accuracy.
+A word’s combined pair score counts as known when the last two graded answers across the merged recent window were correct (one Known/Learning status per pair). Weak for sentences means under 60% on that combined score. Flashcard **Weak words** focus still uses only the selected direction. Quiz and study checks are graded attempts; a quiz skip counts as a miss; a study flip does not. Sentence-quiz answers do not change word accuracy.
 
 Closed-class function words live in the client. Slot metadata is in `grammar.json`, with runtime morphology for agreement and inflection when reliable; words without enough data are skipped for slots that need that form. Grading checks declension/conjugation/agreement, accepts free word order where natural (PL/RU), article flexibility from article-less prompts, and highlights mismatched words on reveal. Mandarin has no articles and no inflection (`很` before adjectives).
 
@@ -245,7 +245,7 @@ Rules live in `scripts/families.py` and are applied by `npm run deck` (`scripts/
 
 **Do not merge:** aspectual pairs (*robić* / *zrobić*), or distinct lexemes that only overlap in English (*wiedzieć* / *znać*, *ale* / *lecz*). Personal pronouns with different English glosses (*on* “he” vs *ona* “she”) stay separate.
 
-**Accepted answers.** Every card accepts all of its `accepted` forms, not only the citation head. Closed-class Polish items that occupy a single KWJP slot still accept nominative gender-mates a learner would type (*który* / *która* / *które*, *mój* / *moja* / *moje*, *w* / *we*, *się* / *siebie*, …). After check, skip, or study reveal, each of those forms is listed with its context.
+**Accepted answers.** Every card accepts all of its `accepted` forms, not only the citation head. Closed-class Polish items that occupy a single KWJP slot still accept nominative gender-mates a learner would type (*który* / *która* / *które*, *mój* / *moja* / *moje*, *w* / *we*, *się* / *siebie*, …). After check, skip, or study flip, each of those forms is listed with its context.
 
 Merged-away slots are backfilled from the next KWJP / UD-GSD lemmas so each pair stays at 1000 cards.
 
