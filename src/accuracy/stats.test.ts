@@ -410,11 +410,12 @@ describe("mergeStat", () => {
 
 describe("cap", () => {
   it("drops the oldest word when a direction is full", () => {
-    let stats = new Map<string, WordStat>();
+    // Seed without putStat so filling STAT_CAP stays O(n); eviction is what we assert.
+    const seeded = new Map<string, WordStat>();
     for (let i = 0; i < STAT_CAP - 1; i += 1) {
-      stats = putStat(stats, `m-${i}`, missed(100 + i));
+      seeded.set(`m-${i}`, missed(100 + i));
     }
-    stats = putStat(stats, "old", missed(1));
+    let stats = putStat(seeded, "old", missed(1));
     expect(stats.size).toBe(STAT_CAP);
     stats = putStat(stats, "new", missed(9_999));
     expect(stats.size).toBe(STAT_CAP);

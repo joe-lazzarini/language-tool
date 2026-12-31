@@ -12,6 +12,7 @@ import { pickMemoryTranslations, type MemoryPayload } from "./mymemory";
 import {
   parseAbbreviationExpansion,
   parseLangEntry,
+  parseZhSee,
   type LangParse,
 } from "./wiktionary";
 import { LANG_CODES, languageByCode, pivotLanguage } from "./languages";
@@ -33,7 +34,36 @@ export type LookupDraft = {
   notes: string[];
   /** Set when the source language was rewritten to a dictionary lemma. */
   lemma?: LemmaChoice;
+  /** True when the surface was found in the deck, static map, or Wiktionary. */
+  recognized?: boolean;
+  /** Wiktionary entry is proper-noun-only (bulk may mark as check/name). */
+  properNoun?: boolean;
+  /** Wiktionary request failed with a network/HTTP error (retryable). */
+  wikiFailed?: boolean;
+  /** At least one target language was filled from MyMemory. */
+  fromMemory?: boolean;
 };
+
+export type LookupOptions = {
+  /**
+   * Reject static lemma hits that only matched because foldLemmaKey merges
+   * diacritics (schön/schon, ano/año, か/が). Bulk import uses this.
+   */
+  strictDiacritics?: boolean;
+  /**
+   * When Wiktionary fails with a network error, do not call MyMemory
+   * (preserves quota; bulk marks the item failed).
+   */
+  skipMemoryOnWikiFail?: boolean;
+};
+
+/** Fold-only collision: same fold key, different accent-sensitive form. */
+export function isFoldOnlyCollision(surface: string, lemma: string, lang: LangCode): boolean {
+  return (
+    foldLemmaKey(surface, lang) === foldLemmaKey(lemma, lang) &&
+    normalizeAnswer(surface, lang) !== normalizeAnswer(lemma, lang)
+  );
+}
 
 type WikiPage = {
   title: string;
@@ -124,6 +154,7 @@ type WikiLookup = {
    * source-language section — MT often picks a different language's sense.
    */
   skipMemory?: boolean;
+  properNoun?: boolean;
 };
 
 async function fetchWikiPageVariants(
@@ -168,10 +199,15 @@ async function fillTranslationGaps(
   source: LangCode,
   lemma: string,
   fetchImpl: typeof fetch,
+  wanted: readonly LangCode[] = LANG_CODES,
 ): Promise<void> {
-  const missing = () => LANG_CODES.some((code) => code !== source && !forms[code]?.length);
+  const needed = () => wanted.filter((code) => code !== source && !forms[code]?.length);
   const pivot = pivotLanguage();
-  if (missing()) {
+  // Keep the pivot gloss available for hopping even when the caller only wants a pair.
+  const track = pivot && !wanted.includes(pivot) ? [...wanted, pivot] : wanted;
+  const missingTracked = () => track.some((code) => code !== source && !forms[code]?.length);
+
+  if (missingTracked()) {
     const subpage = await fetchWikiPage(`${lemma}/translations`, fetchImpl);
     if (subpage) {
       const sub = (pivot ? parseLangEntry(subpage.wikitext, pivot) : null) ?? parseLangEntry(subpage.wikitext, source);
@@ -180,12 +216,27 @@ async function fillTranslationGaps(
   }
 
   const gloss = pivot ? forms[pivot]?.[0]?.text?.replace(/^to\s+/i, "") : undefined;
-  const stillMissing = LANG_CODES.some((code) => code !== source && code !== pivot && !forms[code]?.length);
-  if (stillMissing && gloss && pivot && source !== pivot && normalizeAnswer(gloss) !== normalizeAnswer(lemma)) {
+  const stillMissingTargets = () => needed().some((code) => code !== pivot);
+  if (
+    stillMissingTargets() &&
+    gloss &&
+    pivot &&
+    source !== pivot &&
+    normalizeAnswer(gloss) !== normalizeAnswer(lemma)
+  ) {
     const hop = await fetchWikiPage(`${gloss}/translations`, fetchImpl);
     if (hop) {
       const parsedHop = parseLangEntry(hop.wikitext, pivot);
       if (parsedHop) fillMissing(forms, parsedHop.translations, source);
+    }
+    // Non-English → non-English pairs often find the table on the English lemma
+    // page itself; trying it saves a MyMemory call when /translations is thin.
+    if (stillMissingTargets()) {
+      const main = await fetchWikiPage(gloss, fetchImpl);
+      if (main) {
+        const parsedMain = parseLangEntry(main.wikitext, pivot);
+        if (parsedMain) fillMissing(forms, parsedMain.translations, source);
+      }
     }
   }
 }
@@ -211,6 +262,7 @@ async function lookupExpandedAbbreviation(
   source: LangCode,
   wikitext: string,
   fetchImpl: typeof fetch,
+  wanted: readonly LangCode[] = LANG_CODES,
 ): Promise<WikiLookup | null> {
   const expansion = parseAbbreviationExpansion(wikitext, source);
   if (!expansion) return null;
@@ -246,12 +298,13 @@ async function lookupExpandedAbbreviation(
     }
 
     const forms = answersFromParse(resolved, source, lemma);
-    await fillTranslationGaps(forms, source, lemma, fetchImpl);
+    await fillTranslationGaps(forms, source, lemma, fetchImpl, wanted);
     return {
       pos: resolved.pos || "noun",
       lemma,
       forms,
       remapped: foldLemmaKey(lemma, source) !== foldLemmaKey(query, source),
+      properNoun: resolved.properNoun,
     };
   }
 
@@ -269,10 +322,33 @@ async function lookupExpandedAbbreviation(
   return null;
 }
 
+/**
+ * Follow `{{zh-see|傳統}}` soft redirects (simplified pages often have only that).
+ */
+async function followZhSee(
+  query: string,
+  wikitext: string,
+  fetchImpl: typeof fetch,
+): Promise<{ parsed: LangParse; lemma: string; remapped: boolean } | null> {
+  const see = parseZhSee(wikitext);
+  if (!see || foldLemmaKey(see, "zh") === foldLemmaKey(query, "zh")) return null;
+  const followed = await fetchWikiPageVariants(see, "zh", fetchImpl);
+  if (!followed) return null;
+  const parsed = parseLangEntry(followed.wikitext, "zh");
+  if (!parsed || !isVerifiedLemmaPage(parsed, see, "zh")) return null;
+  const lemma = parsed.formOfLemma || pageLemma(followed.title) || see;
+  return {
+    parsed,
+    lemma,
+    remapped: foldLemmaKey(lemma, "zh") !== foldLemmaKey(query, "zh"),
+  };
+}
+
 async function lookupWiktionary(
   query: string,
   source: LangCode,
   fetchImpl: typeof fetch,
+  wanted: readonly LangCode[] = LANG_CODES,
 ): Promise<WikiLookup | null> {
   const page = await fetchWikiPageVariants(query, source, fetchImpl);
   if (!page) return null;
@@ -282,9 +358,18 @@ async function lookupWiktionary(
   // replace it with a redirected page title (German capitalizeLookup can land on
   // Kleine/Klein while the template says klein).
   let lemma = parsed?.formOfLemma || pageLemma(page.title) || query;
-  const remapped =
+  let remapped =
     Boolean(parsed?.formOfLemma) &&
     foldLemmaKey(parsed!.formOfLemma!, source) !== foldLemmaKey(query, source);
+
+  if (source === "zh") {
+    const zhSee = await followZhSee(query, page.wikitext, fetchImpl);
+    if (zhSee) {
+      parsed = zhSee.parsed;
+      lemma = zhSee.lemma;
+      remapped = zhSee.remapped;
+    }
+  }
 
   if (parsed?.formOfLemma && remapped) {
     const followedLemma = parsed.formOfLemma;
@@ -299,12 +384,18 @@ async function lookupWiktionary(
     }
   }
   if (!parsed) {
-    return lookupExpandedAbbreviation(query, source, page.wikitext, fetchImpl);
+    return lookupExpandedAbbreviation(query, source, page.wikitext, fetchImpl, wanted);
   }
 
   const forms = answersFromParse(parsed, source, lemma);
-  await fillTranslationGaps(forms, source, lemma, fetchImpl);
-  return { pos: parsed.pos || "word", lemma, forms, remapped };
+  await fillTranslationGaps(forms, source, lemma, fetchImpl, wanted);
+  return {
+    pos: parsed.pos || "word",
+    lemma,
+    forms,
+    remapped,
+    properNoun: parsed.properNoun,
+  };
 }
 
 /**
@@ -320,6 +411,7 @@ async function lookupVerifiedRuleLemma(
   query: string,
   source: LangCode,
   fetchImpl: typeof fetch,
+  wanted: readonly LangCode[] = LANG_CODES,
 ): Promise<WikiLookup | null> {
   const candidates = lemmaCandidates(source, query);
   let fetches = 0;
@@ -346,7 +438,7 @@ async function lookupVerifiedRuleLemma(
       [source]: [{ text: lemma }],
     };
     enrichTranslations(forms, parsed!, source, lemma);
-    await fillTranslationGaps(forms, source, lemma, fetchImpl);
+    await fillTranslationGaps(forms, source, lemma, fetchImpl, wanted);
     return { pos: parsed!.pos || "word", lemma, forms, remapped: true };
   }
   return null;
@@ -397,6 +489,7 @@ export async function lookupWord(
   deck: Entry[],
   fetchImpl: typeof fetch = fetch,
   only?: readonly LangCode[],
+  options?: LookupOptions,
 ): Promise<LookupDraft> {
   const targets = wantedLanguages(source, only);
   const query = word.trim();
@@ -404,27 +497,41 @@ export async function lookupWord(
   const forms: Partial<Record<LangCode, Form>> = {};
   let pos = "word";
   let lemma: LemmaChoice | undefined;
+  let recognized = false;
+  let properNoun = false;
+  let wikiFailed = false;
+  let fromMemory = false;
 
   if (!query) return { pos, forms, notes: ["Type a word to look up."] };
 
-  const bundled = deck.filter((entry) => !entry.custom);
-  const index = await tryLemmaIndex(bundled);
+  // Pass the same deck array through so indexDeckCitations / findDeckEntry caches hit.
+  const index = await tryLemmaIndex(deck);
   const staticHit = resolveLemma(source, query, index);
   let lookupQuery = query;
 
-  if (staticHit.changed && staticHit.hit) {
+  const acceptStatic =
+    staticHit.changed &&
+    staticHit.hit &&
+    !(
+      options?.strictDiacritics &&
+      isFoldOnlyCollision(query, staticHit.lemma, source)
+    );
+
+  if (acceptStatic && staticHit.hit) {
     lookupQuery = staticHit.lemma;
     lemma = { canonical: staticHit.lemma, original: query, source: "static" };
     if (staticHit.hit.pos) pos = staticHit.hit.pos;
     const lemmaForm = buildForm([{ text: staticHit.lemma }]);
     if (lemmaForm) forms[source] = lemmaForm;
     notes.push(lemmaNote(staticHit.lemma, query));
+    recognized = true;
   }
 
   const deckHit =
-    findDeckEntry(bundled, source, lookupQuery) ||
-    (lookupQuery !== query ? findDeckEntry(bundled, source, query) : null);
+    findDeckEntry(deck, source, lookupQuery) ||
+    (lookupQuery !== query ? findDeckEntry(deck, source, query) : null);
   if (deckHit) {
+    recognized = true;
     pos = deckHit.pos || pos;
     for (const code of targets) {
       const form = deckHit.forms[code];
@@ -435,16 +542,20 @@ export async function lookupWord(
     // Prefer the deck's citation form as the canonical source string.
     const deckCitation = deckHit.forms[source]?.accepted[0]?.text || deckHit.forms[source]?.text;
     if (deckCitation && foldLemmaKey(deckCitation, source) !== foldLemmaKey(query, source)) {
-      lemma = { canonical: deckCitation, original: query, source: lemma?.source ?? "static" };
-      if (!notes.some((note) => note.startsWith("Saved as"))) {
-        notes.push(lemmaNote(deckCitation, query));
+      if (!(options?.strictDiacritics && isFoldOnlyCollision(query, deckCitation, source))) {
+        lemma = { canonical: deckCitation, original: query, source: lemma?.source ?? "static" };
+        if (!notes.some((note) => note.startsWith("Saved as"))) {
+          notes.push(lemmaNote(deckCitation, query));
+        }
       }
     }
     notes.push("Found in the built-in deck.");
   }
 
   const missing = () => targets.filter((code) => !forms[code]);
-  if (missing().length === 0) return { pos, forms, notes, lemma };
+  if (missing().length === 0) {
+    return { pos, forms, notes, lemma, recognized, properNoun, wikiFailed, fromMemory };
+  }
 
   if (!forms[source]) {
     const typed = buildForm([{ text: lookupQuery }]);
@@ -455,15 +566,17 @@ export async function lookupWord(
   let wikiSkipMemory = false;
   try {
     const surfaceForWiki = forms[source]?.accepted[0]?.text || lookupQuery;
-    let wiki = await lookupWiktionary(surfaceForWiki, source, fetchImpl);
+    let wiki = await lookupWiktionary(surfaceForWiki, source, fetchImpl, targets);
     // Only when the surface page is missing: try verified rule candidates.
     // If Wiktionary already returned an identity lemma page, trust it — do not
     // overwrite with a rule guess (avoids remapping real bases like "kawa").
     if (!lemma && !wiki) {
-      const ruled = await lookupVerifiedRuleLemma(query, source, fetchImpl);
+      const ruled = await lookupVerifiedRuleLemma(query, source, fetchImpl, targets);
       if (ruled) wiki = ruled;
     }
     if (wiki) {
+      recognized = true;
+      properNoun = Boolean(wiki.properNoun);
       wikiSkipMemory = Boolean(wiki.skipMemory);
       if (!deckHit && wiki.pos && !wiki.skipMemory) pos = wiki.pos;
       const wikiChanged =
@@ -487,6 +600,7 @@ export async function lookupWord(
       }
     }
   } catch {
+    wikiFailed = true;
     notes.push("Wiktionary didn't respond.");
   }
 
@@ -494,7 +608,8 @@ export async function lookupWord(
   // Translingual-only abbreviations (no source-language section) are too ambiguous
   // for MyMemory — it often returns another language's sense on the same title
   // (Polish "dag" → "day" from Dutch/Scandinavian).
-  if (gaps.length > 0 && !wikiSkipMemory) {
+  const allowMemory = gaps.length > 0 && !wikiSkipMemory && !(options?.skipMemoryOnWikiFail && wikiFailed);
+  if (allowMemory) {
     const sourceText = forms[source]?.accepted[0]?.text || lookupQuery;
     const filled = await Promise.all(
       gaps.map(async (code) => {
@@ -510,6 +625,7 @@ export async function lookupWord(
       if (applyAnswers(forms, code, answers)) memory = true;
     }
     if (memory) {
+      fromMemory = true;
       notes.push("Some lines are from MyMemory. Check that they are dictionary forms before saving.");
     }
   }
@@ -519,5 +635,5 @@ export async function lookupWord(
       targets.length === 2 ? "Fill in the blank language, then save." : "Fill in any blank language, then save.",
     );
   }
-  return { pos, forms, notes, lemma };
+  return { pos, forms, notes, lemma, recognized, properNoun, wikiFailed, fromMemory };
 }
