@@ -59,13 +59,13 @@ service cloud.firestore {
       allow delete: if isOwner(userId);
     }
 
-    // One document per ordered direction (en_pl = English prompt, Polish answer).
+    // Accuracy docs: primary `en_pl` plus optional overflow shards `en_pl_1` … `en_pl_7`.
+    // Each document stays at most 1500 word ids / ~200 KB (Firestore index-entry limits).
+    // The client merges shards at read time into one logical direction (cap 12000).
     // words is a map of word id → [correct, attempts, lastSeenMs, windowBits, windowLen, manual].
     // The sixth field is legacy (manual known); clients still accept it for sync.
-    // The byte cap and the 1500-key cap are what keep a document small; rules cannot
-    // walk every map value.
     function isAccuracy(dirId, data) {
-      return dirId.matches('^[a-z]{2}_[a-z]{2}$')
+      return dirId.matches('^[a-z]{2}_[a-z]{2}(_[1-7])?$')
         && dirId[0:2] != dirId[3:5]
         && data.keys().hasOnly(['words', 'updatedAt'])
         && data.words is map

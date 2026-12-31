@@ -7,6 +7,7 @@ import {
   planSync,
   prepareWords,
   readWordStore,
+  repeatsBundled,
   toEntry,
   softRepeatsBundled,
   withCustomEntries,
@@ -195,6 +196,131 @@ describe("storage and deck merge", () => {
     expect(parsed?.forms.es?.text).toBe("gato");
     expect(parsed?.pair).toEqual(["en", "pl"]);
     expect((parsed?.forms as Record<string, unknown>).xx).toBeUndefined();
+  });
+
+  it("matches the nested-loop merge on exact, soft, diacritic, and POS cases", () => {
+    const catForms = word("bundled-cat", "2024-01-01T00:00:00.000Z").forms;
+    const bundled: Entry[] = [
+      {
+        id: "exact",
+        pos: "noun",
+        ranks: {},
+        forms: catForms,
+      },
+      {
+        id: "soft-diacritic",
+        pos: "noun",
+        ranks: {},
+        forms: {
+          pl: { text: "iść", accepted: [{ text: "iść" }] },
+          en: { text: "go", accepted: [{ text: "go" }] },
+        },
+      },
+      {
+        id: "pos-guard",
+        pos: "noun",
+        ranks: {},
+        forms: {
+          pl: { text: "dom", accepted: [{ text: "dom" }] },
+          en: { text: "house", accepted: [{ text: "house" }] },
+        },
+      },
+      {
+        id: "unique-bundled",
+        pos: "verb",
+        ranks: {},
+        forms: {
+          en: { text: "swim", accepted: [{ text: "swim" }] },
+          de: { text: "schwimmen", accepted: [{ text: "schwimmen" }] },
+        },
+      },
+    ];
+
+    const custom: Entry[] = [
+      toEntry(word("custom-exact", "2024-01-01T00:00:00.000Z")),
+      toEntry({
+        id: "custom-soft",
+        pos: "noun",
+        pair: ["en", "pl"],
+        createdAt: "2024-01-01T00:00:00.000Z",
+        updatedAt: "2024-01-01T00:00:00.000Z",
+        forms: {
+          pl: { text: "isc", accepted: [{ text: "isc" }] },
+          en: { text: "Go", accepted: [{ text: "Go" }] },
+        },
+      }),
+      toEntry({
+        id: "custom-pos",
+        pos: "verb",
+        pair: ["en", "pl"],
+        createdAt: "2024-01-01T00:00:00.000Z",
+        updatedAt: "2024-01-01T00:00:00.000Z",
+        forms: {
+          pl: { text: "Dom", accepted: [{ text: "Dom" }] },
+          en: { text: "house", accepted: [{ text: "house" }, { text: "home" }] },
+        },
+      }),
+      {
+        id: "custom-keep",
+        pos: "noun",
+        custom: true,
+        ranks: {},
+        forms: {
+          en: { text: "tree", accepted: [{ text: "tree" }] },
+          de: { text: "Baum", accepted: [{ text: "Baum" }] },
+        },
+      },
+    ];
+
+    const legacy = (base: Entry[], extras: Entry[]) => [
+      ...base,
+      ...extras.filter(
+        (entry) =>
+          entry.custom &&
+          !base.some((item) => repeatsBundled(entry, item) || softRepeatsBundled(entry, item)),
+      ),
+    ];
+
+    expect(withCustomEntries(bundled, custom).map((item) => item.id)).toEqual(
+      legacy(bundled, custom).map((item) => item.id),
+    );
+    expect(withCustomEntries(bundled, custom).map((item) => item.id)).toEqual([
+      "exact",
+      "soft-diacritic",
+      "pos-guard",
+      "unique-bundled",
+      "custom-pos",
+      "custom-keep",
+    ]);
+  });
+
+  it("merges 3000 custom words quickly once the bundled index exists", () => {
+    const bundled: Entry[] = Array.from({ length: 200 }, (_, i) => ({
+      id: `b-${i}`,
+      pos: i % 2 === 0 ? "noun" : "verb",
+      ranks: {},
+      forms: {
+        en: { text: `en-${i}`, accepted: [{ text: `en-${i}` }] },
+        de: { text: `de-${i}`, accepted: [{ text: `de-${i}` }] },
+      },
+    }));
+    const custom: Entry[] = Array.from({ length: 3000 }, (_, i) => ({
+      id: `c-${i}`,
+      pos: "noun",
+      custom: true,
+      ranks: {},
+      forms: {
+        en: { text: `custom-en-${i}`, accepted: [{ text: `custom-en-${i}` }] },
+        de: { text: `custom-de-${i}`, accepted: [{ text: `custom-de-${i}` }] },
+      },
+    }));
+    // Warm the WeakMap index.
+    withCustomEntries(bundled, custom.slice(0, 1));
+    const started = performance.now();
+    const merged = withCustomEntries(bundled, custom);
+    const elapsed = performance.now() - started;
+    expect(merged).toHaveLength(bundled.length + custom.length);
+    expect(elapsed).toBeLessThan(300);
   });
 });
 

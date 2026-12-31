@@ -4,8 +4,9 @@ export const ACCURACY_STORAGE_KEY = "slowka-accuracy-v1";
 
 export type AccuracyStore = Record<string, AccuracyDoc>;
 
-export function parseAccuracyDoc(id: string, value: unknown): AccuracyDoc | null {
-  if (!parseDirKey(id) || !value || typeof value !== "object") return null;
+/** Parse accuracy document body without checking the document id. */
+export function parseAccuracyDocData(value: unknown): AccuracyDoc | null {
+  if (!value || typeof value !== "object") return null;
   const words = (value as { words?: unknown }).words;
   const updatedAt = (value as { updatedAt?: unknown }).updatedAt;
   if (!words || typeof words !== "object" || Array.isArray(words)) return null;
@@ -19,6 +20,12 @@ export function parseAccuracyDoc(id: string, value: unknown): AccuracyDoc | null
   }
   const stats = docToStats(doc);
   return statsToDoc(stats, updatedAt);
+}
+
+/** LocalStorage / logical direction docs only — rejects overflow shard ids. */
+export function parseAccuracyDoc(id: string, value: unknown): AccuracyDoc | null {
+  if (!parseDirKey(id)) return null;
+  return parseAccuracyDocData(value);
 }
 
 export function parseAccuracyStore(raw: string | null): AccuracyStore {
