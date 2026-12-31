@@ -20,3 +20,18 @@ describe("firestore accuracy rules", () => {
     expect(rules).not.toMatch(/words\.size\(\)\s*<=\s*5000/);
   });
 });
+
+describe("firestore planner rules", () => {
+  const rules = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
+
+  it("isolates goals and progress with owner-only access and size caps", () => {
+    expect(rules).toContain("match /users/{userId}/goals/{pairId}");
+    expect(rules).toContain("match /users/{userId}/progress/{docId}");
+    expect(rules).toContain("isGoal(pairId, request.resource.data)");
+    expect(rules).toContain("isProgress(docId, request.resource.data)");
+    expect(rules).toContain("^[a-z]{2}_[a-z]{2}_[0-7]$");
+    expect(rules).toContain("data.words.size() <= 1500");
+    expect(rules).toContain("pairId[0:2] < pairId[3:5]");
+    expect(rules).toContain("data.kind == 'total' || data.kind == 'weekly'");
+  });
+});
