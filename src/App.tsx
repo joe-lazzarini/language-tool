@@ -2,6 +2,7 @@ import { FormEvent, useDeferredValue, useEffect, useMemo, useRef, useState } fro
 import { AccountBar } from "./components/AccountBar";
 import { AddWord } from "./components/AddWord";
 import { AnswerReveal } from "./components/AnswerReveal";
+import { ImportWords } from "./components/ImportWords";
 import { Progress } from "./components/Progress";
 import { SpecialKeys } from "./components/SpecialKeys";
 import { WordList } from "./components/WordList";
@@ -163,6 +164,7 @@ export function Home({
   sentence,
   onStart,
   onAdd,
+  onImport,
   onList,
   onProgress,
   onSentence,
@@ -183,6 +185,7 @@ export function Home({
   };
   onStart: () => void;
   onAdd: () => void;
+  onImport: () => void;
   onList: () => void;
   onProgress: () => void;
   onSentence: () => void;
@@ -237,6 +240,9 @@ export function Home({
         <div className="tool-row words-tools">
           <button type="button" className="mine-add" onClick={onAdd}>
             Add a word
+          </button>
+          <button type="button" className="mine-list" onClick={onImport}>
+            Import words
           </button>
           <button type="button" className="mine-list" onClick={onList}>
             Your words{customCount ? ` (${customCount})` : ""}
@@ -781,7 +787,7 @@ export function Session({
   );
 }
 
-type Screen = "home" | "add" | "list" | "progress" | "sentence";
+type Screen = "home" | "add" | "import" | "list" | "progress" | "sentence";
 
 function sentenceHash(): boolean {
   return typeof location !== "undefined" && location.hash === "#sentence";
@@ -1013,7 +1019,9 @@ export function App() {
             onSignOut={() => void wordsApi.signOut()}
           />
         )}
-        {!pairReady && !error && (screen === "home" || screen === "add") && <p className="lede">Loading the decks…</p>}
+        {!pairReady && !error && (screen === "home" || screen === "add" || screen === "import") && (
+          <p className="lede">Loading the decks…</p>
+        )}
         {pairReady && !session && screen === "home" && (
           <Home
             settings={settings}
@@ -1030,6 +1038,7 @@ export function App() {
               setEditing(null);
               setScreen("add");
             }}
+            onImport={() => setScreen("import")}
             onList={() => setScreen("list")}
             onProgress={() => setScreen("progress")}
           />
@@ -1059,6 +1068,22 @@ export function App() {
             }}
           />
         )}
+        {!session && screen === "import" && !pairReady && !error && (
+          <p className="lede">Loading dictionaries…</p>
+        )}
+        {!session && screen === "import" && pairReady && (
+          <ImportWords
+            deck={entries}
+            from={settings.from}
+            to={settings.to}
+            customWords={pairWords}
+            onCancel={() => setScreen("home")}
+            onViewList={() => setScreen("list")}
+            onSaveWords={async (words) => {
+              await wordsApi.saveWords(words);
+            }}
+          />
+        )}
         {!session && screen === "list" && (
           <WordList
             words={pairWords}
@@ -1068,6 +1093,7 @@ export function App() {
               setEditing(null);
               setScreen("add");
             }}
+            onImport={() => setScreen("import")}
             onEdit={(word) => {
               setEditing(word);
               setScreen("add");

@@ -15,7 +15,8 @@ One concept per card. Citation form for open-class words: nominative singular no
 - Frequency bands (first 100 / 250 / 500 / all, plus later slices) and round sizes of 10, 20, 50, or the whole band. When the pair includes Polish or German, that side’s frequency list decides which cards and which order. Other pairs share one concept list, ordered by the best Polish or German rank those cards have.
 - **Any listed answer is correct** (case-insensitive, trimmed whitespace). Whether diacritics are required is set per language in the registry. A leading English *to* / *a* / *an* / *the* is optional on English answers. Mandarin also accepts pinyin with tone marks, tone numbers (*ni3 hao3*), or no tones, ignoring spaces. An on-screen letter bar appears for languages that list special letters (Polish, German, Spanish, French, Italian, Portuguese, Dutch).
 - **Add a word** you came across. It is saved for the language pair you currently have selected (English → Polish and Polish → English share one list). Type it in one of those two languages. The app fills in the other, you confirm or edit it, then save.
-- **Your words** join study and quiz for that pair: they are part of the full deck, and **My words** is a first-class choice under **Which words** (alongside the frequency bands). The start button names the selection (for example `Start quiz · My words (12)`). The list and My words follow the pair you pick; from the list or right after saving you can jump into **Quiz my words**. Edit or delete them from the list.
+- **Import words** pastes a list or short passage for the current pair. The app tokenizes it, skips what is already in the deck or My words, looks up the rest (Wiktionary in batches, MyMemory with a quota breaker), and shows a review screen grouped by status. Check the rows you want, edit lemma or translation when needed, then **Add N words** in one save. A draft is kept in this browser so you can resume after a reload or when MyMemory quota recovers. Entry points are on the home screen and in **Your words**.
+- **Your words** join study and quiz for that pair: they are part of the full deck, and **My words** is a first-class choice under **Which words** (alongside the frequency bands). The start button names the selection (for example `Start quiz · My words (12)`). The list and My words follow the pair you pick; from the list or right after saving you can jump into **Quiz my words**. Search and pagination keep long lists usable. Edit or delete them from the list.
 - **Sync** is optional. Without Firebase config, words and practice stay in this browser (`localStorage`). With Firebase, Google sign-in stores words and practice in Firestore. The first sign-in merges what is already saved on the device. Practice writes are debounced, one document per direction, not one write per answer.
 
 Each language’s deck is a separate JSON file and is loaded when you need it. Custom words and practice history are the data stored per user. Practice history is one compact record per direction (`en_pl` is an English prompt with a Polish answer): correct and attempt counts, the last eight results, and an optional “I know this” mark. “Known” is derived from that record. It is not stored as a second list.
@@ -67,7 +68,12 @@ Vitest includes `**/*.{test,spec}.?(c|m)[jt]s?(x)` (`vite.config.ts`). That patt
 - `src/components/Home.test.tsx`
 - `src/components/Session.test.tsx`
 - `src/components/WordList.test.tsx`
+- `src/components/WordList.scale.test.tsx`
+- `src/components/ImportWords.test.tsx`
 - `src/lib/advanceKey.test.ts`
+- `src/lib/bulkCommit.test.ts`
+- `src/lib/bulkDraft.test.ts`
+- `src/lib/bulkSave.batch.test.ts`
 - `src/lib/customWords.test.ts`
 - `src/lib/deck.test.ts`
 - `src/lib/firebaseConfig.test.ts`
@@ -149,6 +155,18 @@ On **Settings → Branches**, the same gate is a classic rule for `main`: enable
 4. Edit the card text, the accepted answers, and the optional context, then save.
 
 A saved card belongs to that unordered pair. Swapping direction does not create a second list. Frequency bands stay the built-in lists. **All** includes your words for the pair. **My words** is only your words for the pair.
+
+## Import words
+
+1. Open **Import words** from the home screen or **Your words**.
+2. Choose the source language (one of the current pair), paste a list or passage, and keep or override the list/passage guess.
+3. Preview shows how many tokens were found, how many are already known, how many will be looked up, and any truncation.
+4. **Look up** runs the bulk engine (`src/bulk/`) with a progress bar. **Cancel** keeps finished rows.
+5. Review groups: Ready (checked), Check (MyMemory or likely name, unchecked), Needs translation / Unrecognized (editable; selectable once both sides are filled), Failed (retry), Skipped (collapsed). Select all per group, edit fields, paginate (~100 rows).
+6. **Add N words** writes the batch to My words in one action (`saveWords` → packed `wordPacks` shards when signed in). Duplicates are rechecked at save time. Success is shown after the local write; the remote batch is kicked off without blocking the UI.
+7. The job draft is stored in `localStorage` per pair so a reload or a later day (MyMemory quota) can resume. Quota-exhausted and storage-full errors are surfaced with a clear message.
+
+Re-pasting the same text adds nothing new once those lemmas are already in My words or the pair deck.
 
 Cards saved before pairs existed had no `pair` field. On load, each of those cards is copied onto every unordered pair for which it already has both forms. Accepted answers and context are kept. The original id stays on the lexicographically first pair (so `de-en` before `en-pl`); the other copies use a stable id derived from it. Nothing is deleted. A card with fewer than two filled languages cannot be placed, so it stays stored and is left out of every list.
 
