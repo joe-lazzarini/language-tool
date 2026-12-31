@@ -1,4 +1,4 @@
-import { firebaseConfigFrom } from "../lib/firebaseConfig";
+import { openFirestoreFromEnv, type FirestoreContext } from "../lib/firestoreClient";
 import type { LangCode } from "../lib/languages";
 import { mergeGoals, parseGoal, planPairKey, planRemotePairId, parseRemotePairId } from "./goals";
 import { mergeLedger } from "./ledger";
@@ -11,17 +11,8 @@ import {
 } from "./storage";
 import type { Goal, LedgerDoc, PlanStore } from "./types";
 
-type FirestoreModule = typeof import("firebase/firestore");
-
-async function context(): Promise<{ db: import("firebase/firestore").Firestore; firestore: FirestoreModule } | null> {
-  const config = firebaseConfigFrom(import.meta.env);
-  if (!config) return null;
-  const [{ getApp, getApps, initializeApp }, firestore] = await Promise.all([
-    import("firebase/app"),
-    import("firebase/firestore"),
-  ]);
-  const app = getApps().length > 0 ? getApp() : initializeApp(config);
-  return { db: firestore.getFirestore(app), firestore };
+async function context(): Promise<FirestoreContext | null> {
+  return openFirestoreFromEnv();
 }
 
 export type RemotePlan = {

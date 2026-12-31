@@ -33,21 +33,6 @@ function freePort() {
   });
 }
 
-async function ensurePackage(spec) {
-  // "@scope/name@version" → "@scope/name"; "name@version" → "name"
-  const bare = spec.startsWith("@")
-    ? spec.split("@").slice(0, 2).join("@")
-    : spec.split("@")[0];
-  try {
-    require.resolve(join(bare, "package.json"));
-    return bare;
-  } catch {
-    await run("npm", ["install", "--no-save", "--no-package-lock", "--legacy-peer-deps", spec]);
-    require.resolve(join(bare, "package.json"));
-    return bare;
-  }
-}
-
 function run(cmd, args, opts = {}) {
   return new Promise((resolveRun, reject) => {
     const child = spawn(cmd, args, { stdio: "inherit", ...opts });
@@ -85,10 +70,35 @@ function goalPayload(extra = {}) {
   };
 }
 
+function wordPayload(id) {
+  return {
+    id,
+    pos: "noun",
+    pair: ["en", "pl"],
+    forms: {
+      en: { text: "cat", accepted: [{ text: "cat" }] },
+      pl: { text: "kot", accepted: [{ text: "kot" }] },
+    },
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+  };
+}
+
+function packPayload(count) {
+  const words = {};
+  for (let i = 0; i < count; i += 1) {
+    const id = `custom-${i}`;
+    words[id] = wordPayload(id);
+  }
+  return { words, updatedAt: "2026-06-01T00:00:00.000Z" };
+}
+
 async function main() {
   const rules = readFileSync(rulesPath, "utf8");
   assert(rules.includes("^[a-z]{2}_[a-z]{2}(_[1-7])?$"), "rules must allow shard ids");
   assert(rules.includes("data.words.size() <= 1500"), "per-doc cap must stay 1500");
+  assert(rules.includes("match /users/{userId}/wordPacks/{packId}"), "rules must keep wordPacks");
+  assert(rules.includes("data.words.size() <= 500"), "word pack key cap must stay 500");
   assert(rules.includes("match /users/{userId}/goals/{pairId}"), "rules must allow goals");
   assert(rules.includes("match /users/{userId}/progress/{docId}"), "rules must allow progress");
   assert(rules.includes("^[a-z]{2}_[a-z]{2}_[0-7]$"), "progress shards are 0..7");
@@ -201,9 +211,26 @@ async function main() {
       await testing.assertFails(getDoc(doc(bobDb, "users/alice/accuracy/en_pl")));
       await testing.assertFails(setDoc(doc(bobDb, "users/alice/accuracy/en_pl_1"), accuracyPayload(1)));
 
+      await testing.assertSucceeds(
+        setDoc(doc(aliceDb, "users/alice/wordPacks/meta"), { shardCount: 16, schemaVersion: 1 }),
+      );
+      await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/wordPacks/0"), packPayload(2)));
+      await testing.assertSucceeds(getDoc(doc(aliceDb, "users/alice/wordPacks/0")));
+      await testing.assertFails(setDoc(doc(aliceDb, "users/alice/wordPacks/0"), packPayload(501)));
+      await testing.assertFails(
+        setDoc(doc(aliceDb, "users/alice/wordPacks/meta"), { shardCount: 16, schemaVersion: 2 }),
+      );
+      await testing.assertFails(setDoc(doc(aliceDb, "users/alice/wordPacks/not-a-shard"), packPayload(1)));
+      await testing.assertFails(getDoc(doc(bobDb, "users/alice/wordPacks/0")));
+      await testing.assertFails(setDoc(doc(bobDb, "users/alice/wordPacks/1"), packPayload(1)));
+      await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/words/custom-legacy"), wordPayload("custom-legacy")));
+
       await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/goals/de_en"), goalPayload()));
       await testing.assertSucceeds(
-        setDoc(doc(aliceDb, "users/alice/goals/de_en"), goalPayload({ removed: true, kind: "total", endDay: "2026-12-31" })),
+        setDoc(
+          doc(aliceDb, "users/alice/goals/de_en"),
+          goalPayload({ removed: true, kind: "total", endDay: "2026-12-31" }),
+        ),
       );
       await testing.assertSucceeds(setDoc(doc(aliceDb, "users/alice/progress/de_en_3"), progressPayload(2)));
       await testing.assertFails(setDoc(doc(aliceDb, "users/alice/goals/en_de"), goalPayload())); // a < b required

@@ -1,5 +1,24 @@
 import { firebaseConfigFrom, isFirebaseConfigured, type FirebaseWebConfig } from "./firebaseConfig";
+import { openFirestore } from "./firestoreClient";
 import { parseStoredWord, toFirestoreWord, type CustomWord } from "./customWords";
+import {
+  DEFAULT_SHARD_COUNT,
+  LEGACY_WORDS_COLLECTION,
+  META_DOC_ID,
+  WORD_PACKS_COLLECTION,
+  affectedShardIds,
+  groupIdsByShard,
+  groupWordsByShard,
+  isShardDocId,
+  mergeWordMaps,
+  metaDocPayload,
+  packDocPayload,
+  parseWordPack,
+  parseWordPackMeta,
+  removeWordsFromMap,
+  shardDocId,
+  unpackWordsFromPacks,
+} from "./wordPacks";
 
 export type Account = {
   uid: string;
@@ -17,12 +36,16 @@ type FirebaseApi = {
     onError: (message: string) => void,
   ) => () => void;
   writeWord: (uid: string, word: CustomWord) => Promise<void>;
+  /** Group by shard and merge each affected pack once (LWW per word). */
+  writeWords: (uid: string, words: CustomWord[]) => Promise<void>;
   removeWord: (uid: string, wordId: string) => Promise<void>;
+  removeWords: (uid: string, wordIds: string[]) => Promise<void>;
 };
 
 let apiPromise: Promise<FirebaseApi | null> | null = null;
 
 export { isFirebaseConfigured };
+export { affectedShardIds, DEFAULT_SHARD_COUNT };
 
 export function authErrorMessage(error: unknown): string {
   const code =
@@ -40,16 +63,92 @@ export function authErrorMessage(error: unknown): string {
 }
 
 async function createApi(config: FirebaseWebConfig): Promise<FirebaseApi> {
-  const [{ initializeApp }, auth, firestore] = await Promise.all([
-    import("firebase/app"),
+  const [auth, { app, db, firestore }] = await Promise.all([
     import("firebase/auth"),
-    import("firebase/firestore"),
+    openFirestore(config),
   ]);
-  const app = initializeApp(config);
   const authClient = auth.getAuth(app);
-  const db = firestore.getFirestore(app);
   const provider = new auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
+
+  const packsCollection = (uid: string) =>
+    firestore.collection(db, "users", uid, WORD_PACKS_COLLECTION);
+  const packRef = (uid: string, shardId: string) =>
+    firestore.doc(db, "users", uid, WORD_PACKS_COLLECTION, shardId);
+  const metaRef = (uid: string) => packRef(uid, META_DOC_ID);
+  const legacyCollection = (uid: string) =>
+    firestore.collection(db, "users", uid, LEGACY_WORDS_COLLECTION);
+
+  async function readShardCount(uid: string): Promise<number> {
+    const snap = await firestore.getDoc(metaRef(uid));
+    if (!snap.exists()) return DEFAULT_SHARD_COUNT;
+    const meta = parseWordPackMeta(snap.data());
+    return meta?.shardCount ?? DEFAULT_SHARD_COUNT;
+  }
+
+  async function ensureMeta(uid: string, shardCount: number): Promise<void> {
+    await firestore.setDoc(metaRef(uid), metaDocPayload(shardCount), { merge: true });
+  }
+
+  async function mergeIntoShard(
+    uid: string,
+    shardId: string,
+    incoming: CustomWord[],
+    removeIds: string[] = [],
+  ): Promise<void> {
+    if (incoming.length === 0 && removeIds.length === 0) return;
+    const ref = packRef(uid, shardId);
+    await firestore.runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const current = snap.exists() ? parseWordPack(snap.data())?.words ?? {} : {};
+      let next = mergeWordMaps(current, Object.fromEntries(incoming.map((word) => [word.id, word])));
+      if (removeIds.length > 0) next = removeWordsFromMap(next, removeIds);
+      tx.set(ref, packDocPayload(next));
+    });
+  }
+
+  async function writeWords(uid: string, words: CustomWord[]): Promise<void> {
+    if (words.length === 0) return;
+    const prepared = words.map(toFirestoreWord);
+    const shardCount = await readShardCount(uid);
+    await ensureMeta(uid, shardCount);
+    const groups = groupWordsByShard(prepared, shardCount);
+    for (const [shardId, shardWords] of groups) {
+      await mergeIntoShard(uid, shardId, shardWords);
+    }
+  }
+
+  async function removeWords(uid: string, wordIds: string[]): Promise<void> {
+    const ids = [...new Set(wordIds.filter(Boolean))];
+    if (ids.length === 0) return;
+    const shardCount = await readShardCount(uid);
+    const groups = groupIdsByShard(ids, shardCount);
+    for (const [shardId, shardIds] of groups) {
+      await mergeIntoShard(uid, shardId, [], shardIds);
+    }
+  }
+
+  /**
+   * Copy any leftover users/{uid}/words docs into packs (LWW), then delete them.
+   * Idempotent and safe if two devices run it together. An old cached client that
+   * still writes one-doc-per-word after this runs will leave a legacy doc until
+   * the next page load / sign-in, when this check runs again (empty legacy costs
+   * one query minimum read).
+   */
+  async function migrateLegacyWords(uid: string): Promise<void> {
+    const snap = await firestore.getDocs(legacyCollection(uid));
+    if (snap.empty) return;
+    const words = snap.docs
+      .map((item) => parseStoredWord(item.data()))
+      .filter((item): item is CustomWord => item !== null);
+    if (words.length > 0) await writeWords(uid, words);
+    const refs = snap.docs.map((item) => item.ref);
+    for (let i = 0; i < refs.length; i += 450) {
+      const batch = firestore.writeBatch(db);
+      for (const ref of refs.slice(i, i + 450)) batch.delete(ref);
+      await batch.commit();
+    }
+  }
 
   return {
     signIn: async () => {
@@ -64,21 +163,40 @@ async function createApi(config: FirebaseWebConfig): Promise<FirebaseApi> {
             : null,
         );
       }),
-    watchWords: (uid, onWords, onError) =>
-      firestore.onSnapshot(
-        firestore.collection(db, "users", uid, "words"),
-        (snap) => {
-          onWords(
-            snap.docs
-              .map((item) => parseStoredWord(item.data()))
-              .filter((item): item is CustomWord => item !== null),
+    watchWords: (uid, onWords, onError) => {
+      let cancelled = false;
+      let unsubPacks = () => {};
+
+      void (async () => {
+        try {
+          await migrateLegacyWords(uid);
+          if (cancelled) return;
+          unsubPacks = firestore.onSnapshot(
+            packsCollection(uid),
+            (snap) => {
+              const packs = snap.docs
+                .filter((item) => isShardDocId(item.id))
+                .map((item) => parseWordPack(item.data()));
+              onWords(unpackWordsFromPacks(packs));
+            },
+            () => onError("Couldn't read words from your account. Showing this device's copy."),
           );
-        },
-        () => onError("Couldn't read words from your account. Showing this device's copy."),
-      ),
-    writeWord: (uid, word) =>
-      firestore.setDoc(firestore.doc(db, "users", uid, "words", word.id), toFirestoreWord(word)),
-    removeWord: (uid, wordId) => firestore.deleteDoc(firestore.doc(db, "users", uid, "words", wordId)),
+        } catch {
+          if (!cancelled) {
+            onError("Couldn't read words from your account. Showing this device's copy.");
+          }
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        unsubPacks();
+      };
+    },
+    writeWord: (uid, word) => writeWords(uid, [word]),
+    writeWords,
+    removeWord: (uid, wordId) => removeWords(uid, [wordId]),
+    removeWords,
   };
 }
 
@@ -92,4 +210,9 @@ export function loadFirebase(): Promise<FirebaseApi | null> {
     });
   }
   return apiPromise;
+}
+
+/** Test helper: shard id for a word under the default pack layout. */
+export function wordShardId(wordId: string, shardCount = DEFAULT_SHARD_COUNT): string {
+  return shardDocId(wordId, shardCount);
 }
