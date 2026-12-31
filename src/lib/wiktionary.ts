@@ -353,8 +353,9 @@ function findFormOf(section: string, lang: LangCode): string | undefined {
   }
 
   // 3) Shared form-of / inflection / abbreviation templates with an explicit language code.
+  // Includes {{altform|pl|bąk|t=[[child]]}} — follow the lemma, never the t= gloss.
   const sharedNames =
-    "plural of|inflection of|infl of|form of|verb form of|noun form of|adj form of|past participle of|participle of|conjugation of|abbreviation of|abbr of|short for|initialism of|acronym of|clipping of|alternative spelling of";
+    "plural of|inflection of|infl of|form of|verb form of|noun form of|adj form of|past participle of|participle of|conjugation of|abbreviation of|abbr of|short for|initialism of|acronym of|clipping of|alternative spelling of|alternative form of|alt form of|altform|syn of|synonym of";
   const sharedRe = new RegExp(`\\{\\{(?:${sharedNames})\\|([a-z-]{2,3})\\|([^|}]+)`, "gi");
   for (const match of section.matchAll(sharedRe)) {
     if (match[1].toLowerCase() !== lang) continue;
@@ -373,7 +374,11 @@ function findFormOf(section: string, lang: LangCode): string | undefined {
                 name.includes("initialism") ||
                 name.includes("acronym") ||
                 name.includes("clipping") ||
-                name.includes("alternative spelling")
+                name.includes("alternative spelling") ||
+                name.includes("alternative form") ||
+                name === "altform" ||
+                name.includes("alt form") ||
+                name.includes("syn")
               ? "noun"
               : undefined;
     push(match[2], "template", posHint);
@@ -419,10 +424,14 @@ function isDefinitionLine(line: string): boolean {
   return /^#+\s/.test(line) && !/^#+[:*]/.test(line);
 }
 
+const FORM_OF_TEMPLATE_NAMES =
+  "plural of|inflection of|infl of|form of|verb form of|noun form of|adj form of|adjective form of|past participle of|participle of|conjugation of|alternative form of|alt form of|altform|alternative spelling of|syn of|synonym of";
+
 function isFormOfTemplateLine(line: string): boolean {
-  return /\{\{\s*(?:[^}|]+\s+)?(?:plural of|inflection of|infl of|form of|verb form of|noun form of|adj form of|adjective form of|past participle of|participle of|conjugation of|alternative form of|alt form of|alternative spelling of)\|/i.test(
-    line,
-  );
+  return new RegExp(
+    `\\{\\{\\s*(?:[^}|]+\\s+)?(?:${FORM_OF_TEMPLATE_NAMES})\\|`,
+    "i",
+  ).test(line);
 }
 
 function isFormOfProseLine(line: string): boolean {
@@ -436,39 +445,110 @@ function isFormOfProseLine(line: string): boolean {
   );
 }
 
+/** Non-standard sense labels: keep only when no modern/standard gloss exists. */
+const MARKED_SENSE_LABEL =
+  /^(?:dialectal|obsolete|archaic|dated|historical|regional|rare|hapax|middle polish|old polish|early modern)$/i;
+
+function senseLabelTokens(line: string): string[] {
+  const tokens: string[] = [];
+  for (const match of line.matchAll(/\{\{(?:lb|lbl|label)\|[^|}]+\|([^}]+)\}\}/gi)) {
+    for (const part of match[1].split("|")) {
+      const text = part.trim();
+      if (text) tokens.push(text);
+    }
+  }
+  for (const match of line.matchAll(/\{\{(?:q|qual|qualifier)\|([^}]+)\}\}/gi)) {
+    for (const part of match[1].split("|")) {
+      const text = part.trim();
+      if (text) tokens.push(text);
+    }
+  }
+  return tokens;
+}
+
+function lineIsMarkedSense(line: string): boolean {
+  return senseLabelTokens(line).some((token) => MARKED_SENSE_LABEL.test(token));
+}
+
+/**
+ * `# {{q|Modern Standard Polish}}` / `# {{lb|pl|obsolete}}` group headers —
+ * nested `##` senses under them are the real citation glosses.
+ */
+function isLabelOnlySenseHeader(line: string): boolean {
+  if (!/^#\s/.test(line) || /^##/.test(line)) return false;
+  if (isFormOfTemplateLine(line) || isFormOfProseLine(line)) return false;
+  const withoutLabels = line
+    .replace(/^#\s*/, "")
+    .replace(/\{\{(?:lb|lbl|label|q|qual|qualifier)\|[^}]+\}\}/gi, "")
+    .trim();
+  if (glossLinksFromLine(line).length > 0) return false;
+  const plain = cleanWikiText(withoutLabels);
+  return !plain;
+}
+
 function glossLinksFromLine(line: string): string[] {
-  const wikiLinks = [...line.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g)].map((match) =>
-    cleanWikiText(match[2] ?? match[1]),
+  // Never treat altform/form-of t=[[…]] (or other links inside those templates) as glosses.
+  const withoutFormOf = line.replace(
+    new RegExp(`\\{\\{\\s*(?:${FORM_OF_TEMPLATE_NAMES})\\|[^}]*\\}\\}`, "gi"),
+    "",
+  );
+  const wikiLinks = [...withoutFormOf.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g)].map(
+    (match) => cleanWikiText(match[2] ?? match[1]),
   );
   // Non-English entries sometimes gloss with {{l|en|fragile}} instead of [[fragile]].
   const templateLinks = [
-    ...line.matchAll(/\{\{(?:l|link|m|mention|ll)\|en\|([^|}]+)/gi),
+    ...withoutFormOf.matchAll(/\{\{(?:l|link|m|mention|ll)\|en\|([^|}]+)/gi),
   ].map((match) => cleanWikiText(match[1]));
   return [...wikiLinks, ...templateLinks]
     .filter((text) => text && !text.includes(":") && text.length <= 48)
     .map((text) =>
       new RegExp(`to\\s+(?:\\[\\[${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b|\\{\\{(?:l|link|m|mention)\\|en\\|${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "i").test(
-        line,
+        withoutFormOf,
       )
         ? `to ${text}`
         : text,
     );
 }
 
-function firstGloss(section: string): AcceptedAnswer[] {
-  for (const line of section.split("\n")) {
-    if (!isDefinitionLine(line)) continue;
-    if (isFormOfTemplateLine(line) || isFormOfProseLine(line)) continue;
-    const context = labelContext(line);
-    const links = glossLinksFromLine(line);
-    const unique = dedupeAnswers(links.map((text) => ({ text, context }))).slice(0, 4);
-    if (unique.length > 0) return unique;
-    const plain = cleanWikiText(line.replace(/^#+\s*/, ""));
-    if (plain && plain.length <= 40 && !plain.includes("{")) {
-      return context ? [{ text: plain, context }] : [{ text: plain }];
-    }
+function glossesFromDefinitionLine(line: string): AcceptedAnswer[] {
+  const context = labelContext(line);
+  const links = glossLinksFromLine(line);
+  const unique = dedupeAnswers(links.map((text) => ({ text, context }))).slice(0, 4);
+  if (unique.length > 0) return unique;
+  const plain = cleanWikiText(line.replace(/^#+\s*/, ""));
+  if (plain && plain.length <= 40 && !plain.includes("{")) {
+    return context ? [{ text: plain, context }] : [{ text: plain }];
   }
   return [];
+}
+
+/**
+ * Citation glosses from a POS block, including nested `##` under label-only `#`
+ * parents. Prefers modern/standard senses; dialectal / obsolete / Middle Polish /
+ * regional (etc.) only when nothing else is available. Never uses altform/form-of
+ * `t=` glosses.
+ */
+function firstGloss(section: string): AcceptedAnswer[] {
+  let groupMarked = false;
+  let markedFallback: AcceptedAnswer[] = [];
+  for (const line of section.split("\n")) {
+    if (!isDefinitionLine(line)) continue;
+    const depth = /^(#+)/.exec(line)?.[1].length ?? 0;
+    if (depth === 1) {
+      groupMarked = lineIsMarkedSense(line);
+      if (isLabelOnlySenseHeader(line)) continue;
+    }
+    if (isFormOfTemplateLine(line) || isFormOfProseLine(line)) continue;
+    const answers = glossesFromDefinitionLine(line);
+    if (answers.length === 0) continue;
+    const marked = groupMarked || lineIsMarkedSense(line);
+    if (marked) {
+      if (markedFallback.length === 0) markedFallback = answers;
+      continue;
+    }
+    return answers;
+  }
+  return markedFallback;
 }
 
 function genderFrom(params: string): string | undefined {

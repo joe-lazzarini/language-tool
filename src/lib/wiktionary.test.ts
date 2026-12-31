@@ -171,6 +171,56 @@ describe("parseLangEntry", () => {
     expect(parsed?.formOfLemma).toBeUndefined();
   });
 
+  it("reads nested ## under label-only parents and ignores later altform t= glosses", () => {
+    const parsed = parseLangEntry(
+      `==Polish==
+===Etymology 1===
+====Noun====
+# {{q|Modern Standard Polish}}
+## {{lb|pl|anatomy}} [[side]], [[flank]]
+## [[side]]
+# {{q|dialectal}}
+## [[way]]
+# {{lb|pl|obsolete}}
+## [[shaft]]
+# {{lb|pl|Middle Polish}}
+## [[man]]
+===Etymology 2===
+====Noun====
+# {{lb|pl|Kielce}} {{altform|pl|bąk|t=[[child]]}}
+`,
+      "pl",
+    );
+    expect(parsed?.pos).toBe("noun");
+    expect(parsed?.glosses.map((row) => row.text)).toEqual(["side", "flank"]);
+    expect(parsed?.formOfLemma).toBeUndefined();
+    expect(parsed?.glosses.map((row) => row.text.toLowerCase())).not.toContain("child");
+    expect(parsed?.glosses.map((row) => row.text.toLowerCase())).not.toContain("man");
+    expect(parsed?.glosses.map((row) => row.text.toLowerCase())).not.toContain("way");
+  });
+
+  it("follows altform to the lemma and never uses t= as a citation gloss", () => {
+    const onlyAlt = parseLangEntry(
+      `==Polish==
+===Noun===
+# {{lb|pl|Kielce}} {{altform|pl|bąk|t=[[child]]}}
+`,
+      "pl",
+    );
+    expect(onlyAlt?.glosses).toEqual([]);
+    expect(onlyAlt?.formOfLemma).toBe("bąk");
+
+    const markedOnly = parseLangEntry(
+      `==Polish==
+===Noun===
+# {{lb|pl|obsolete}}
+## [[shaft]] [[wall]]
+`,
+      "pl",
+    );
+    expect(markedOnly?.glosses.map((row) => row.text)).toEqual(["shaft", "wall"]);
+  });
+
   it("follows an inflected form back to the lemma", () => {
     expect(parseLangEntry(KOTY, "pl")?.formOfLemma).toBe("kot");
     expect(parseLangEntry(CATS, "en")?.formOfLemma).toBe("cat");

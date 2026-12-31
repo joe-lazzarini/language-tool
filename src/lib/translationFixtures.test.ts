@@ -24,6 +24,7 @@ type Case = {
 /** Common lemmas and inflections covering the kruchy / nested-gloss / homograph class. */
 const CASES: Case[] = [
   { word: "kruchy", lang: "pl", english: ["brittle", "fragile"], pos: "adjective" },
+  { word: "bok", lang: "pl", english: ["side", "flank"], pos: "noun" },
   { word: "kruche", lang: "pl", english: ["brittle", "fragile"], lemma: "kruchy", pos: "adjective" },
   { word: "ciepły", lang: "pl", english: ["warm"], pos: "adjective" },
   { word: "młody", lang: "pl", english: ["young"], pos: "adjective" },
@@ -56,6 +57,8 @@ const CASES: Case[] = [
 ];
 
 const FORBIDDEN = ["fragili", "hundredweight", "young boy", "little man", "shirt", "kruch", "mieść", "iścić", "casar"];
+/** Wrong altform t= gloss that must never appear for bok. */
+const BOK_FORBIDDEN = ["child"];
 
 function wikiFixtureFetch(calls: string[] = []): typeof fetch {
   return (async (input: RequestInfo | URL) => {
@@ -127,6 +130,11 @@ describe("Wiktionary fixture translations", () => {
     });
     expect(parseLangEntry(pages.kruchy, "pl")?.formOfLemma).toBeUndefined();
     expect(parseLangEntry(pages.kruche, "pl")?.formOfLemma).toBe("kruchy");
+    expect(parseLangEntry(pages.bok, "pl")?.glosses.map((row) => row.text)).toEqual([
+      "side",
+      "flank",
+    ]);
+    expect(parseLangEntry(pages.bok, "pl")?.formOfLemma).toBeUndefined();
     expect(parseLangEntry(pages.młody, "pl")?.glosses[0]?.text).toBe("young");
     expect(parseLangEntry(pages.pies, "pl")?.glosses[0]?.text).toBe("dog");
     expect(parseLangEntry(pages.pies, "pl")?.formOfLemma).toBeUndefined();
@@ -148,6 +156,11 @@ describe("Wiktionary fixture translations", () => {
       expect(hasAny(english, item.english), `${item.word} → ${english.join(" / ")}`).toBe(true);
       for (const bad of FORBIDDEN) {
         expect(english.map((text) => text.toLocaleLowerCase("en-US"))).not.toContain(bad);
+      }
+      if (item.word === "bok") {
+        for (const bad of BOK_FORBIDDEN) {
+          expect(english.map((text) => text.toLocaleLowerCase("en-US"))).not.toContain(bad);
+        }
       }
       if (item.lemma) {
         expect(draft.forms[item.lang]?.accepted[0]?.text).toBe(item.lemma);
