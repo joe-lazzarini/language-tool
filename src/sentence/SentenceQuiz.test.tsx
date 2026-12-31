@@ -2,7 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { markPairManual, recordAttempt, type WordStat } from "../accuracy/stats";
+import { recordAttempt, type WordStat } from "../accuracy/stats";
 import type { Entry } from "../types";
 import type { GrammarFile, SentencePack } from "./types";
 
@@ -85,8 +85,7 @@ async function flush() {
 }
 
 describe("SentenceQuiz lobby pair-known UI", () => {
-  it("shows one Known/Learning status and a single Mark known / Unmark control", async () => {
-    const toggles: { from: string; to: string; id: string; manual: boolean }[] = [];
+  it("shows one Known/Learning status without a Mark known control", async () => {
     const practiced = new Map<string, WordStat>([["pl-alfabet", solid()]]);
     const empty = new Map<string, WordStat>();
     const { container } = mount(
@@ -96,9 +95,6 @@ describe("SentenceQuiz lobby pair-known UI", () => {
         studyEntries={[entry("pl-alfabet", "alfabet", "alphabet")]}
         revision={1}
         read={(from, to) => (from === "pl" && to === "en" ? practiced : empty)}
-        onToggleManual={(from, to, id, manual) => {
-          toggles.push({ from, to, id, manual });
-        }}
         onExit={() => undefined}
       />,
     );
@@ -108,32 +104,12 @@ describe("SentenceQuiz lobby pair-known UI", () => {
     const html = container.textContent ?? "";
     expect(html).toContain("Known");
     expect(html).not.toContain("this direction");
-    expect(html).not.toContain("Mark known in");
-    // Practice-known rows show status only — no redundant Mark known control.
+    expect(html).not.toContain("Mark known");
+    expect(html).not.toContain("Unmark");
     expect(container.querySelectorAll("button.sentence-known")).toHaveLength(0);
   });
 
-  it("offers Unmark when the pair was marked manually", async () => {
-    const marked = markPairManual(new Map(), new Map(), "pl-alfabet", true, 5);
-    const { container } = mount(
-      <SentenceQuiz
-        from="en"
-        to="pl"
-        studyEntries={[entry("pl-alfabet", "alfabet", "alphabet")]}
-        revision={1}
-        read={(from, to) => (from === "en" && to === "pl" ? marked.forward : marked.reverse)}
-        onToggleManual={() => undefined}
-        onExit={() => undefined}
-      />,
-    );
-
-    await flush();
-
-    expect(container.textContent).toContain("Known");
-    expect(container.querySelector("button.sentence-known")?.textContent).toBe("Unmark");
-  });
-
-  it("offers Mark known for a Learning custom word", async () => {
+  it("shows Learning for a custom word with no practice history", async () => {
     const custom: Entry = {
       ...entry("custom-cat", "kot", "cat"),
       id: "custom-cat",
@@ -147,15 +123,43 @@ describe("SentenceQuiz lobby pair-known UI", () => {
         studyEntries={[custom]}
         revision={1}
         read={() => new Map()}
-        onToggleManual={() => undefined}
         onExit={() => undefined}
       />,
     );
 
     await flush();
 
-    // Custom words appear while Learning even with no practice history.
     expect(container.textContent).toContain("Learning");
-    expect(container.querySelector("button.sentence-known")?.textContent).toBe("Mark known");
+    expect(container.textContent).not.toContain("Mark known");
+    expect(container.querySelectorAll("button.sentence-known")).toHaveLength(0);
+  });
+
+  it("does not treat a stored manual flag as Known", async () => {
+    const manualOnly: WordStat = {
+      correct: 0,
+      attempts: 0,
+      lastSeen: 5,
+      windowBits: 0,
+      windowLen: 0,
+      manual: true,
+    };
+    const forward = new Map<string, WordStat>([["pl-alfabet", manualOnly]]);
+    const reverse = new Map<string, WordStat>([["pl-alfabet", manualOnly]]);
+    const { container } = mount(
+      <SentenceQuiz
+        from="en"
+        to="pl"
+        studyEntries={[entry("pl-alfabet", "alfabet", "alphabet")]}
+        revision={1}
+        read={(from, to) => (from === "en" && to === "pl" ? forward : reverse)}
+        onExit={() => undefined}
+      />,
+    );
+
+    await flush();
+
+    expect(container.textContent).toContain("Learning");
+    expect(container.textContent).not.toContain("Known");
+    expect(container.textContent).not.toContain("Unmark");
   });
 });

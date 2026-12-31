@@ -27,10 +27,10 @@ One document per user per direction the user has actually practiced. Documents f
 type StatTuple = [
   correct: number,    // lifetime correct checks
   attempts: number,   // lifetime graded attempts
-  lastSeenMs: number, // last graded attempt or manual toggle
+  lastSeenMs: number, // last graded attempt
   windowBits: number, // last 8 results, newest in the low bit, 1 = correct
   windowLen: number,  // how many of those bits are real (0–8)
-  manual: number,     // 1 = user marked this word known on this direction
+  manual: number,     // legacy; still parsed/synced but ignored for known
 ];
 
 type AccuracyDoc = {
@@ -46,7 +46,7 @@ Caps, per direction document:
 - at most 1500 word ids
 - Firestore rule rejects the write when `request.resource.size()` is 200 KB or more
 
-When a new id would exceed 1500, the client drops the least recently seen id, preferring to drop one that is not manually marked.
+When a new id would exceed 1500, the client drops the least recently seen id.
 
 ### What counts as an attempt
 
@@ -69,24 +69,21 @@ Each recorded attempt updates the in-memory map and `localStorage` immediately, 
 On sign-in the client reads `users/{uid}/accuracy` once and merges each direction:
 
 - `correct` and `attempts` take the max of the two copies, then `attempts` is raised to at least `correct`
-- the recent window, the manual bit, and `lastSeenMs` come from the copy with the later `lastSeenMs`
+- the recent window, the legacy manual bit, and `lastSeenMs` come from the copy with the later `lastSeenMs`
 
 Two devices that both add an attempt from the same base can under-count by keeping the max. That is the tradeoff for a compact document with no per-attempt log. The merged document is written back only when it differs from the remote copy.
 
 Signing out keeps the browser copy, same as custom words. The next account that signs in on this browser is merged with that copy.
 
-### Manual known
+### Legacy manual field
 
-The sentence word list shows one Known/Learning status per unordered language pair and a single Mark known / Unmark control. Marking sets `manual` to 1 on **both** direction docs for the pair (`en_pl` and `pl_en`) and refreshes `lastSeenMs` on each. It does not invent correct answers. Unmarking clears the bit on both docs. A row with no attempts and no manual bit is deleted from that direction. Flashcard **Weak words** focus remains per selected direction.
+Older builds could set `manual` to 1 from a Mark known control. That UI is gone. The sixth tuple field is still parsed and round-tripped for localStorage / Firestore sync, but `isKnown` / `combinePairStat` ignore it so a stored mark no longer makes a word known. Flashcard **Weak words** focus remains per selected direction.
 
 ## How “known” is derived
 
-`isKnown(stat)` is true when either:
+`isKnown(stat)` is true when the recent window holds at least 2 results and the two newest are both correct (`windowLen >= 2` and `(windowBits & 3) === 3`).
 
-- `manual` is set, or
-- the recent window holds at least 2 results and the two newest are both correct (`windowLen >= 2` and `(windowBits & 3) === 3`)
-
-One correct answer is not enough. A later miss clears the two-in-a-row condition, so a word stops being known until it is solid again. The manual bit stays until the user clears it, including if later attempts are wrong. Lifetime counts stay either way. They feed weak-word focus, not the known bit.
+One correct answer is not enough. A later miss clears the two-in-a-row condition, so a word stops being known until it is solid again. Lifetime counts stay either way. They feed weak-word focus, not the known bit.
 
 For the selected pair, sentence quiz loads the two opposite direction docs and merges them at read time (`combinePairStat` / `isKnownPair`). A word the user knows only on a different pair is not treated as known here, because that document is not the one this pair practices. Storage stays per-direction (`accuracy/{from}_{to}`); there is no schema migration.
 
@@ -115,7 +112,7 @@ The home hint shows how many cards in the current band are weak for this directi
 
 Sentence quiz unlocks for the current pair when the generator can build at least **4** distinct sentences from **eligible study words**. Eligible means: the card is in the current pair's study vocabulary (deck + add-a-word), it is **known** on both sides, it is **not weak** (<60% accuracy) on those sides, and it has enough part-of-speech / grammar metadata to fill a typed slot. Articles, the copula, Japanese particles, Mandarin 很, conjunctions, prepositions, pronouns, and auxiliaries are **closed-class** template grammar, not content words.
 
-The home card shows how many eligible study words are ready on each side and whether 4 sentences can be built. When locked, it explains how many more known words / sentences are needed. Opening before unlock shows study nouns/verbs/adjectives with per-side known toggles. After unlock, a round asks for up to 8 sentences.
+The home card shows how many eligible study words are ready on each side and whether 4 sentences can be built. When locked, it explains how many more known words / sentences are needed. Opening before unlock shows study nouns/verbs/adjectives with Known/Learning status. After unlock, a round asks for up to 8 sentences.
 
 ### Generation (compositional)
 

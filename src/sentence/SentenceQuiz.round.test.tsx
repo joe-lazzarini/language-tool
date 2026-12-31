@@ -171,7 +171,6 @@ async function startRound() {
       studyEntries={[]}
       revision={1}
       read={() => new Map()}
-      onToggleManual={() => undefined}
       onExit={() => undefined}
     />,
   );

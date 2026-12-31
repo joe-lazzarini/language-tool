@@ -753,25 +753,6 @@ a {
   font-size: 1.25rem;
 }
 
-.sentence-known {
-  border: 1px solid var(--sentence-line);
-  border-radius: 11px;
-  padding: 8px 12px;
-  background: var(--cream);
-  color: var(--sentence-ink);
-  font-weight: 650;
-}
-
-.sentence-known.on {
-  background: var(--sentence);
-  color: var(--sentence-on);
-}
-
-.sentence-known:disabled {
-  cursor: default;
-  opacity: 1;
-}
-
 .account {
   display: grid;
   gap: 10px;

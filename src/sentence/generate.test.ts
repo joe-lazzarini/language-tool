@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { recordAttempt, withManual, type WordStat } from "../accuracy/stats";
+import { recordAttempt, type WordStat } from "../accuracy/stats";
 import { LANG_CODES, type LangCode } from "../lib/languages";
 import type { Entry } from "../types";
 import { generateSentences, MIN_READY_SENTENCES, sampleSentences, unlockHint } from "./generate";
@@ -16,8 +16,7 @@ const packs = Object.fromEntries(
   LANG_CODES.map((code) => [code, loadJson<SentencePack>(`../../public/data/sentences/${code}.json`)]),
 ) as Record<LangCode, SentencePack>;
 
-function knownStat(manual = false): WordStat {
-  if (manual) return withManual(undefined, true, 1)!;
+function knownStat(): WordStat {
   let stat = recordAttempt(undefined, true, 1);
   return recordAttempt(stat, true, 2);
 }
