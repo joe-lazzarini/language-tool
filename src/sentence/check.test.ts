@@ -82,4 +82,11 @@ describe("isCorrectSentence", () => {
   it("accepts Polish free word order with correct case forms", () => {
     expect(isCorrectSentence("Śpi kot.", ["Kot śpi."], "pl")).toBe(true);
   });
+
+  it("still requires English infinitive to inside a sentence", () => {
+    expect(isCorrectSentence("I want to go.", ["I want to go."], "en", "pl")).toBe(true);
+    expect(isCorrectSentence("I want go.", ["I want to go."], "en", "pl")).toBe(false);
+    expect(isCorrectSentence("I want to go", ["I want to go."], "en")).toBe(true);
+    expect(isCorrectSentence("I want go", ["I want to go."], "en")).toBe(false);
+  });
 });

@@ -532,7 +532,7 @@ export function Session({
 
   function check(given = input) {
     if (!word || revealed || shouldBlockGradeOrAdvance(composingRef.current)) return;
-    const ok = isCorrectAnswer(given, expected, acceptedFor(word, to), to);
+    const ok = isCorrectAnswer(given, expected, acceptedFor(word, to), to, word.pos);
     setCorrect(ok);
     setRevealed(true);
     setShowingBack(true);
@@ -575,7 +575,7 @@ export function Session({
   function confirmRetype(given = input) {
     if (!word || !awaitingRetype || shouldBlockGradeOrAdvance(composingRef.current)) return;
     if (!given.trim()) return;
-    const ok = isCorrectAnswer(given, expected, acceptedFor(word, to), to);
+    const ok = isCorrectAnswer(given, expected, acceptedFor(word, to), to, word.pos);
     if (!ok) {
       setRetypeHint("Not quite — type one of the answers above.");
       // Confirm was likely tapped; restore focus so the mobile keyboard stays up.
