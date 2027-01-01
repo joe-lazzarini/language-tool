@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { Session } from "../App";
 import { keyTargetKind } from "../lib/advanceKey";
-import type { Entry, Mode } from "../types";
+import type { Entry, LangCode, Mode } from "../types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -48,8 +48,8 @@ function mount(node: ReactNode) {
   return mounted;
 }
 
-function session(mode: Mode, deck: Entry[] = words) {
-  return mount(<Session words={deck} mode={mode} from="en" to="pl" onExit={() => undefined} />);
+function session(mode: Mode, deck: Entry[] = words, from: LangCode = "en", to: LangCode = "pl") {
+  return mount(<Session words={deck} mode={mode} from={from} to={to} onExit={() => undefined} />);
 }
 
 function prompt(container: HTMLElement) {
@@ -950,5 +950,70 @@ describe("Session advance shortcut", () => {
     setValue(input, "kot");
     pressKey("Enter", { target: input });
     expect(container.querySelector(".ok-text")?.textContent).toBe("Correct");
+  });
+});
+
+describe("Session English infinitive answers", () => {
+  const verbToCool: Entry = {
+    id: "cool",
+    pos: "verb",
+    ranks: { pl: 1 },
+    forms: {
+      en: { text: "to cool", accepted: [{ text: "to cool" }, { text: "to chill" }] },
+      pl: { text: "chłodzić", accepted: [{ text: "chłodzić" }] },
+    },
+  };
+  const verbBareCool: Entry = {
+    id: "cool-bare",
+    pos: "verb",
+    ranks: { pl: 1 },
+    forms: {
+      en: { text: "cool", accepted: [{ text: "cool" }, { text: "chill" }] },
+      pl: { text: "chłodzić", accepted: [{ text: "chłodzić" }] },
+    },
+  };
+  const nounCool: Entry = {
+    id: "cool-noun",
+    pos: "noun",
+    ranks: { pl: 1 },
+    forms: {
+      en: { text: "cool", accepted: [{ text: "cool" }] },
+      pl: { text: "chłód", accepted: [{ text: "chłód" }] },
+    },
+  };
+
+  it("counts a bare verb correct for stored to-infinitives and shows the stored answers", () => {
+    const { container } = session("quiz", [verbToCool], "pl", "en");
+    setValue(answerInput(container), "cool");
+    act(() => {
+      buttonNamed(container, "Check").click();
+    });
+    expect(container.querySelector(".ok-text")?.textContent).toBe("Correct");
+    expect(container.querySelector(".retype-hint")).toBeNull();
+    expect(container.textContent).toContain("to cool");
+    expect(container.textContent).toContain("to chill");
+    expect(container.querySelector(".advance-hint")?.textContent).toBe("Press Enter or Space");
+  });
+
+  it("counts to plus a stored bare verb correct with no retype", () => {
+    const { container } = session("quiz", [verbBareCool], "pl", "en");
+    setValue(answerInput(container), "to chill");
+    act(() => {
+      buttonNamed(container, "Check").click();
+    });
+    expect(container.querySelector(".ok-text")?.textContent).toBe("Correct");
+    expect(container.querySelector(".retype-hint")).toBeNull();
+    expect(container.textContent).toContain("cool");
+    expect(container.textContent).toContain("chill");
+  });
+
+  it("does not accept to plus a known noun", () => {
+    const { container } = session("quiz", [nounCool], "pl", "en");
+    setValue(answerInput(container), "to cool");
+    act(() => {
+      buttonNamed(container, "Check").click();
+    });
+    expect(container.querySelector(".bad-text")?.textContent).toBe("Incorrect");
+    expect(container.querySelector(".retype-hint")).toBeTruthy();
   });
 });

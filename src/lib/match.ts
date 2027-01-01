@@ -46,7 +46,39 @@ function prefixesFor(lang?: LangCode): readonly string[] {
   return languageByCode(lang).optionalPrefixes;
 }
 
-function addTarget(targets: Set<string>, raw: string, lang?: LangCode): void {
+/**
+ * English infinitive `to` is optional in both directions on word cards:
+ * stored `to cool` accepts `cool`, and stored `cool` accepts `to cool`.
+ *
+ * Choice when POS is known: a stored answer that already starts with `to `
+ * is treated as an infinitive, so the bare form is accepted regardless of POS.
+ * A stored answer without `to` gets the extra `to …` form only when POS is
+ * verb or unknown (`word` / empty). Known non-verb POS (noun, adjective, …)
+ * does not accept `to <noun>`.
+ *
+ * Only a single leading `to` word is considered (case and extra spaces are
+ * already folded by `normalizeAnswer`). `tomato`, `toast`, and a later `to`
+ * in `get used to` are left alone. Other languages are unchanged. Sentence
+ * quiz grading does not use this matcher.
+ */
+function isVerbOrUnknownPos(pos?: string): boolean {
+  const normalized = (pos ?? "").trim().toLowerCase();
+  return (
+    !normalized ||
+    normalized === "word" ||
+    normalized === "unknown" ||
+    normalized === "verb" ||
+    normalized.startsWith("verb ")
+  );
+}
+
+function allowEnglishInfinitiveTo(lang: LangCode | undefined, pos: string | undefined, stored: string): boolean {
+  if (lang !== "en") return false;
+  if (!stored || stored === "to" || stored.startsWith("to ")) return false;
+  return isVerbOrUnknownPos(pos);
+}
+
+function addTarget(targets: Set<string>, raw: string, lang?: LangCode, pos?: string): void {
   const n = normalizeAnswer(raw, lang);
   if (!n) return;
   targets.add(n);
@@ -54,6 +86,9 @@ function addTarget(targets: Set<string>, raw: string, lang?: LangCode): void {
     if (n.startsWith(prefix) && n.length > prefix.length) {
       targets.add(n.slice(prefix.length));
     }
+  }
+  if (allowEnglishInfinitiveTo(lang, pos, n)) {
+    targets.add(`to ${n}`);
   }
   if (lang === "zh" && looksLikePinyin(raw)) {
     const folded = foldPinyin(raw);
@@ -75,11 +110,16 @@ function addZhContextTargets(targets: Set<string>, item: AnswerLike): void {
 }
 
 /** Every string that should count as a correct typed answer. */
-export function matchingTargets(expected: string, accepted: AnswerLike[] = [], lang?: LangCode): Set<string> {
+export function matchingTargets(
+  expected: string,
+  accepted: AnswerLike[] = [],
+  lang?: LangCode,
+  pos?: string,
+): Set<string> {
   const targets = new Set<string>();
-  addTarget(targets, expected, lang);
+  addTarget(targets, expected, lang, pos);
   for (const item of accepted) {
-    addTarget(targets, answerText(item), lang);
+    addTarget(targets, answerText(item), lang, pos);
     if (lang === "zh") addZhContextTargets(targets, item);
   }
   return targets;
@@ -90,10 +130,11 @@ export function isCorrectAnswer(
   expected: string,
   accepted: AnswerLike[] = [],
   lang?: LangCode,
+  pos?: string,
 ): boolean {
   const user = normalizeAnswer(given, lang);
   if (!user) return false;
-  const targets = matchingTargets(expected, accepted, lang);
+  const targets = matchingTargets(expected, accepted, lang, pos);
   if (targets.has(user)) return true;
   if (lang !== "zh") return false;
   const foldedUser = foldPinyin(given);
